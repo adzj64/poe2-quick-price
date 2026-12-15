@@ -3,6 +3,7 @@ import { parseItem } from "./parser";
 import { priceCheck, type PriceResult } from "./price";
 import { RateLimiter } from "./rateLimit";
 import type { HttpClient } from "./types";
+import { isNewerVersion } from "./version";
 import { renderOverlay, type OverlayModel } from "./view";
 import "./overlay.css";
 
@@ -12,16 +13,28 @@ const limiter = new RateLimiter();
 let league = localStorage.getItem(LEAGUE_KEY) ?? "";
 let http: HttpClient = fetchClient();
 let busy = false;
+let updateReady = false;
+let shown: OverlayModel = { kind: "idle" };
 
 function show(model: OverlayModel) {
-  app.innerHTML = renderOverlay(model, league);
+  shown = model;
+  app.innerHTML = renderOverlay(model, league, updateReady);
   document.querySelector("#close")?.addEventListener("click", () => hide());
+  document.querySelector("#install-update")?.addEventListener("click", () => {
+    void installUpdate();
+  });
   const link = document.querySelector<HTMLAnchorElement>("#open-trade");
   link?.addEventListener("click", (event) => {
     event.preventDefault();
     const href = link.href;
     void openExternal(href);
   });
+}
+
+async function installUpdate() {
+  if (!inTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("install_update");
 }
 
 async function hide() {
@@ -107,6 +120,12 @@ async function installTauri() {
       kind: "error",
       message: `Ctrl+D is not registered (${event.payload}). Use the tray icon menu: Price clipboard.`,
     });
+  });
+  await listen<{ current: string; version: string }>("update-ready", (event) => {
+    const payload = event.payload;
+    if (!payload || !isNewerVersion(payload.current, payload.version)) return;
+    updateReady = true;
+    show(shown);
   });
 }
 

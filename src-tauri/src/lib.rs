@@ -12,11 +12,20 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_updater::{Update, UpdaterExt};
 
 static TRADE_LOG: Mutex<()> = Mutex::new(());
 static APP_LOG: Mutex<()> = Mutex::new(());
 static HOTKEY_STATUS: Mutex<String> = Mutex::new(String::new());
 static COPY_BUSY: AtomicBool = AtomicBool::new(false);
+static UPDATE_ITEM: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>> = Mutex::new(None);
+
+struct PendingUpdate {
+    update: Update,
+    bytes: Vec<u8>,
+}
+
+static PENDING_UPDATE: Mutex<Option<PendingUpdate>> = Mutex::new(None);
 
 const HOTKEY: &str = "Ctrl+D";
 
@@ -297,8 +306,12 @@ fn copy_hovered_item(app: &tauri::AppHandle) -> String {
 fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let price = MenuItem::with_id(app, "price", "Price clipboard", true, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "Up to date", false, None::<&str>)?;
+    if let Ok(mut slot) = UPDATE_ITEM.lock() {
+        *slot = Some(update.clone());
+    }
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&price, &show, &quit])?;
+    let menu = Menu::with_items(app, &[&price, &show, &update, &quit])?;
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id("quick-price")
         .tooltip("QUICK PRICE")
@@ -306,6 +319,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.0.as_str() {
             "price" => request_price(app, "tray"),
+            "update" => install_pending(true),
             "show" => {
                 append_app_log("tray show");
                 reveal(app);
@@ -342,6 +356,84 @@ fn install_hotkey(app: &tauri::AppHandle) {
 #[tauri::command]
 fn app_log(line: String) {
     append_app_log(&line);
+}
+
+#[derive(Clone, serde::Serialize)]
+struct UpdateReady {
+    current: String,
+    version: String,
+}
+
+fn spawn_update_checks(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            look_for_update(app.clone()).await;
+            tokio::time::sleep(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        }
+    });
+}
+
+async fn look_for_update(app: tauri::AppHandle) {
+    let updater = match app.updater() {
+        Ok(updater) => updater,
+        Err(err) => {
+            append_app_log(&format!("updater check: {err}"));
+            return;
+        }
+    };
+    match updater.check().await {
+        Ok(Some(update)) => match update.download(|_, _| {}, || {}).await {
+            Ok(bytes) => {
+                let current = update.current_version.clone();
+                let version = update.version.clone();
+                if let Ok(mut slot) = PENDING_UPDATE.lock() {
+                    *slot = Some(PendingUpdate { update, bytes });
+                }
+                mark_update_ready(&app, &current, &version);
+                append_app_log(&format!("updater check: update {version}"));
+            }
+            Err(err) => append_app_log(&format!("updater check: download failed: {err}")),
+        },
+        Ok(None) => append_app_log("updater check: no update"),
+        Err(err) => append_app_log(&format!("updater check: {err}")),
+    }
+}
+
+fn mark_update_ready(app: &tauri::AppHandle, current: &str, version: &str) {
+    let current = current.to_string();
+    let version = version.to_string();
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Ok(slot) = UPDATE_ITEM.lock() {
+            if let Some(item) = slot.as_ref() {
+                let _ = item.set_enabled(true);
+                let _ = item.set_text("Update ready — restart");
+            }
+        }
+        let _ = app.emit("update-ready", UpdateReady { current, version });
+    });
+}
+
+fn install_pending(restart: bool) {
+    let pending = PENDING_UPDATE.lock().ok().and_then(|mut slot| slot.take());
+    let Some(pending) = pending else {
+        append_app_log("updater install: nothing ready");
+        return;
+    };
+    append_app_log("updater install requested");
+    let update = pending.update.restart_after_install(restart);
+    if let Err(err) = update.install(&pending.bytes) {
+        append_app_log(&format!("updater install failed: {err}"));
+        if let Ok(mut slot) = PENDING_UPDATE.lock() {
+            *slot = Some(PendingUpdate { update, bytes: pending.bytes });
+        }
+    }
+}
+
+#[tauri::command]
+fn install_update() {
+    install_pending(true);
 }
 
 #[tauri::command]
@@ -597,11 +689,13 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             http_request,
             cursor_position,
             app_log,
-            startup_status
+            startup_status,
+            install_update
         ])
         .setup(|app| {
             append_app_log("startup");
@@ -609,12 +703,18 @@ pub fn run() {
                 append_app_log(&format!("tray failed: {err}"));
             }
             install_hotkey(app.handle());
+            spawn_update_checks(app.handle());
             if std::env::var("QUICK_PRICE_SHOW").ok().as_deref() == Some("1") {
                 append_app_log("show requested by QUICK_PRICE_SHOW");
                 reveal(app.handle());
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running QUICK PRICE");
+        .build(tauri::generate_context!())
+        .expect("error while running QUICK PRICE")
+        .run(|_app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                install_pending(false);
+            }
+        });
 }

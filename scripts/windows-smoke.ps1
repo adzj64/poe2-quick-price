@@ -28,12 +28,13 @@ try {
   do {
     Start-Sleep -Seconds 1
     if (Test-Path $log) { $text = Get-Content $log -Raw }
-  } while (($text -notmatch "webview ready") -and (Get-Date) -lt $deadline)
+  } while (($text -notmatch "webview ready" -or $text -notmatch "updater check") -and (Get-Date) -lt $deadline)
   if (-not (Test-Path $log)) { throw "app.log was not written" }
   Write-Host $text
   if ($text -notmatch "hotkey registered") { throw "hotkey did not register" }
   if ($text -notmatch "webview ready") { throw "webview did not load" }
   if ($text -notmatch "tray ready") { throw "tray icon was not created" }
+  if ($text -notmatch "updater check") { throw "updater check did not run" }
 
   Add-Type -AssemblyName System.Windows.Forms
   Add-Type -AssemblyName System.Drawing

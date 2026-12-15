@@ -7,7 +7,7 @@ export type OverlayModel =
   | { kind: "error"; message: string; item?: ParsedItem }
   | { kind: "quote"; quote: PriceQuote };
 
-export function renderOverlay(model: OverlayModel, league: string): string {
+export function renderOverlay(model: OverlayModel, league: string, updateReady = false): string {
   const body =
     model.kind === "idle"
       ? idleBody()
@@ -16,12 +16,16 @@ export function renderOverlay(model: OverlayModel, league: string): string {
         : model.kind === "error"
           ? errorBody(model.message, model.item)
           : quoteBody(model.quote);
+  const update = updateReady
+    ? `<button class="update" type="button" id="install-update">Update ready. Restart to install.</button>`
+    : "";
   return `<section class="card">
     <header>
       <div class="brand">QUICK PRICE</div>
       <div class="league">${esc(league || "League")}</div>
       <button class="close" type="button" id="close" aria-label="Close">×</button>
     </header>
+    ${update}
     ${body}
   </section>`;
 }

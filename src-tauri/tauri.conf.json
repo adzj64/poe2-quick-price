@@ -29,8 +29,20 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGNzBCQzQ3RDQ4Q0UxREIKUldUYjRZelVSN3h3LzJHN1lYMm9lYXFOdTU0VWREd0lWQVJVTXgwSCtYMnBFZ3BKb3JLbkczK3MK",
+      "endpoints": [
+        "https://github.com/adzj64/poe2-quick-price/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
+  },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",

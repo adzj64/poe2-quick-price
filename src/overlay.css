@@ -39,6 +39,19 @@ header {
   font-weight: 700;
 }
 
+.update {
+  display: block;
+  width: calc(100% - 20px);
+  margin: 8px 10px 0;
+  padding: 6px 8px;
+  border: 1px solid #c6a15a;
+  border-radius: 6px;
+  background: #3a2a14;
+  color: #f4ead4;
+  font: inherit;
+  cursor: pointer;
+}
+
 header select,
 .league {
   margin-left: auto;

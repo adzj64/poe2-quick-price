@@ -6,6 +6,8 @@ Hover an item and press **Ctrl+D**. While Path of Exile is the focused window, t
 
 The app sits in the system tray. **Show** opens the window. If Ctrl+D cannot be registered, the window opens on its own and says so.
 
+On launch, and again every three hours, it asks GitHub if a newer installer has been published. Nothing is sent back. When one is ready, the tray and the overlay say **Update ready. Restart to install.** Click that, or quit the app, and the quiet installer runs. The first build that contains the updater still has to be installed by hand. After that, newer releases install themselves. Releases are full releases, not prereleases, because GitHub's `/releases/latest` does not serve a prerelease.
+
 Startup, hotkey registration, each price request, the first clipboard line, and the parse result are appended to `%LOCALAPPDATA%\quick-price\app.log`.
 
 ## What it does
