@@ -1,11 +1,11 @@
 import { fetchClient } from "./http";
+import { parseItem } from "./parser";
 import { priceCheck, type PriceResult } from "./price";
 import { RateLimiter } from "./rateLimit";
 import type { HttpClient } from "./types";
 import { renderOverlay, type OverlayModel } from "./view";
 import "./overlay.css";
 
-const HOTKEY = "CommandOrControl+D";
 const LEAGUE_KEY = "quick-price-league";
 const app = document.querySelector("#app")!;
 const limiter = new RateLimiter();
@@ -42,9 +42,17 @@ async function openExternal(url: string) {
   window.open(url, "_blank", "noopener");
 }
 
+async function note(line: string) {
+  if (!inTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("app_log", { line });
+}
+
 async function checkClipboard(text: string) {
   if (busy) return;
   busy = true;
+  const item = parseItem(text);
+  await note(item ? `parse ok ${item.rarity} ${item.name}` : "parse failed");
   show({ kind: "loading" });
   let result: PriceResult;
   try {
@@ -56,9 +64,11 @@ async function checkClipboard(text: string) {
   if (result.ok) {
     league = result.league;
     localStorage.setItem(LEAGUE_KEY, league);
+    await note(`price ok ${result.source} ${result.listAt.label}`);
     show({ kind: "quote", quote: result });
   } else {
     if (result.league) league = result.league;
+    await note(`price failed ${result.error}`);
     show({ kind: "error", message: result.error, item: result.item });
   }
 }
@@ -69,10 +79,7 @@ function inTauri(): boolean {
 
 async function installTauri() {
   const { invoke } = await import("@tauri-apps/api/core");
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  const { PhysicalPosition } = await import("@tauri-apps/api/dpi");
-  const { register } = await import("@tauri-apps/plugin-global-shortcut");
-  const { readText } = await import("@tauri-apps/plugin-clipboard-manager");
+  const { listen } = await import("@tauri-apps/api/event");
   http = {
     request: (url, init) =>
       invoke("http_request", {
@@ -84,13 +91,22 @@ async function installTauri() {
         },
       }),
   };
-  await register(HOTKEY, async () => {
-    const text = (await readText()) ?? "";
-    const [x, y] = await invoke<[number, number]>("cursor_position");
-    const win = getCurrentWindow();
-    await win.setPosition(new PhysicalPosition(x + 16, y + 16));
-    await win.show();
-    await checkClipboard(text);
+  await invoke("app_log", { line: "webview ready" });
+  const status = await invoke<string>("startup_status");
+  if (status.startsWith("hotkey failed")) {
+    show({
+      kind: "error",
+      message: `Ctrl+D is not registered (${status}). Use the tray icon menu: Price clipboard.`,
+    });
+  }
+  await listen<string>("price-request", (event) => {
+    void checkClipboard(event.payload ?? "");
+  });
+  await listen<string>("hotkey-failed", (event) => {
+    show({
+      kind: "error",
+      message: `Ctrl+D is not registered (${event.payload}). Use the tray icon menu: Price clipboard.`,
+    });
   });
 }
 
@@ -99,4 +115,9 @@ document.addEventListener("keydown", (event) => {
 });
 
 show({ kind: "idle" });
-if (inTauri()) void installTauri();
+if (inTauri()) {
+  void installTauri().catch((error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    show({ kind: "error", message: `The overlay failed to start. ${message}` });
+  });
+}

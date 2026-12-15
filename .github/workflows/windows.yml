@@ -28,6 +28,19 @@ jobs:
         shell: pwsh
         run: Get-ChildItem -Recurse src-tauri/target/release/bundle -Include *.exe,*.msi | Format-Table FullName,Length -AutoSize
 
+      - name: Launch the app and check the log
+        shell: pwsh
+        run: ./scripts/windows-smoke.ps1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-smoke
+          if-no-files-found: warn
+          path: |
+            docs/windows-smoke.png
+            docs/windows-smoke-app.log
+
       - uses: actions/upload-artifact@v4
         with:
           name: quick-price-windows

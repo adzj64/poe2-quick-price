@@ -2,7 +2,9 @@
 
 A small always-on-top price check for Path of Exile 2 on Windows.
 
-Copy an item in game with **Ctrl+C** (the game writes the item text to the clipboard). Press **Ctrl+D**. A window opens next to the cursor and shows a price.
+Copy an item in game with **Ctrl+C** (the game writes the item text to the clipboard). Press **Ctrl+D**. A window opens next to the cursor and shows a price. The app also sits in the system tray: right-click the icon and choose **Price clipboard** if the hotkey does not fire. **Show** opens the window. If Ctrl+D cannot be registered, the window opens on its own and says so.
+
+Startup, hotkey registration, each price request, the first clipboard line, and the parse result are appended to `%LOCALAPPDATA%\quick-price\app.log`.
 
 ## What it does
 
@@ -36,7 +38,7 @@ The installer is built by GitHub Actions on `windows-latest` and uploaded as a w
 
 1. Open the [Windows installer workflow](https://github.com/adzj64/poe2-quick-price/actions/workflows/windows.yml) and pick the latest run on this branch.
 2. Download the **quick-price-windows** artifact and unzip it.
-3. Run the `*-setup.exe` inside.
+3. Run the `*-setup.exe` inside. The installed app does not open a console window. Look for the QUICK PRICE tray icon. Ctrl+D, or the tray menu **Price clipboard**, opens the overlay.
 
 Windows SmartScreen will warn that the app is unrecognized, because the installer is unsigned. Choose **More info**, then **Run anyway**. That warning goes away only after the binary is signed.
 

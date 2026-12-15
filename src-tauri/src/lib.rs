@@ -6,8 +6,17 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Emitter, Manager};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 static TRADE_LOG: Mutex<()> = Mutex::new(());
+static APP_LOG: Mutex<()> = Mutex::new(());
+static HOTKEY_STATUS: Mutex<String> = Mutex::new(String::new());
+
+const HOTKEY: &str = "Ctrl+D";
 
 #[derive(Deserialize)]
 struct HttpReq {
@@ -82,11 +91,7 @@ async fn http_request(req: HttpReq) -> Result<HttpRes, String> {
 }
 
 fn trade_log_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("quick-price").join("trade.log")
+    data_dir().join("trade.log")
 }
 
 fn is_trade_host(url: &str) -> bool {
@@ -177,6 +182,123 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
     (year as i32, month as u32, day as u32)
 }
 
+fn data_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("quick-price")
+}
+
+fn append_app_log(line: &str) {
+    let path = data_dir().join("app.log");
+    let Ok(_guard) = APP_LOG.lock() else {
+        return;
+    };
+    if create_dir_all(path.parent().unwrap_or(&path)).is_err() {
+        return;
+    }
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let clean: String = line.chars().filter(|ch| *ch != '\n' && *ch != '\r').take(200).collect();
+    let _ = writeln!(file, "{} {clean}", iso_now());
+}
+
+fn set_hotkey_status(status: &str) {
+    if let Ok(mut guard) = HOTKEY_STATUS.lock() {
+        *guard = status.to_string();
+    }
+}
+
+fn reveal(app: &tauri::AppHandle, near_cursor: bool) {
+    let Some(window) = app.get_webview_window("overlay") else {
+        append_app_log("show failed: overlay window missing");
+        return;
+    };
+    if near_cursor {
+        let (x, y) = cursor_position();
+        let _ = window.set_position(tauri::PhysicalPosition::new(x + 16, y + 16));
+    }
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+}
+
+fn request_price(app: &tauri::AppHandle, source: &str) {
+    append_app_log(&format!("price requested via {source}"));
+    let text = match app.clipboard().read_text() {
+        Ok(text) => text,
+        Err(err) => {
+            append_app_log(&format!("clipboard read failed: {err}"));
+            reveal(app, source == "hotkey");
+            let _ = app.emit("price-request", "");
+            return;
+        }
+    };
+    let first = text.lines().next().unwrap_or("").chars().take(120).collect::<String>();
+    append_app_log(&format!("clipboard first-line: {first}"));
+    reveal(app, source == "hotkey");
+    if let Err(err) = app.emit("price-request", text) {
+        append_app_log(&format!("emit price-request failed: {err}"));
+    }
+}
+
+fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let price = MenuItem::with_id(app, "price", "Price clipboard", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&price, &show, &quit])?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+    TrayIconBuilder::with_id("quick-price")
+        .tooltip("QUICK PRICE")
+        .icon(icon)
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.0.as_str() {
+            "price" => request_price(app, "tray"),
+            "show" => {
+                append_app_log("tray show");
+                reveal(app, false);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    append_app_log("tray ready");
+    Ok(())
+}
+
+fn install_hotkey(app: &tauri::AppHandle) {
+    let registered = app.global_shortcut().on_shortcut(HOTKEY, |app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            request_price(app, "hotkey");
+        }
+    });
+    match registered {
+        Ok(()) => {
+            set_hotkey_status("hotkey registered Ctrl+D");
+            append_app_log("hotkey registered Ctrl+D");
+        }
+        Err(err) => {
+            let message = format!("hotkey failed: {err}");
+            set_hotkey_status(&message);
+            append_app_log(&message);
+            reveal(app, false);
+            let _ = app.emit("hotkey-failed", message);
+        }
+    }
+}
+
+#[tauri::command]
+fn app_log(line: String) {
+    append_app_log(&line);
+}
+
+#[tauri::command]
+fn startup_status() -> String {
+    HOTKEY_STATUS.lock().map(|status| status.clone()).unwrap_or_default()
+}
+
 #[tauri::command]
 fn cursor_position() -> (i32, i32) {
     #[cfg(target_os = "windows")]
@@ -201,7 +323,24 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![http_request, cursor_position])
+        .invoke_handler(tauri::generate_handler![
+            http_request,
+            cursor_position,
+            app_log,
+            startup_status
+        ])
+        .setup(|app| {
+            append_app_log("startup");
+            if let Err(err) = install_tray(app.handle()) {
+                append_app_log(&format!("tray failed: {err}"));
+            }
+            install_hotkey(app.handle());
+            if std::env::var("QUICK_PRICE_SHOW").ok().as_deref() == Some("1") {
+                append_app_log("show requested by QUICK_PRICE_SHOW");
+                reveal(app.handle(), false);
+            }
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running QUICK PRICE");
 }
