@@ -33,8 +33,10 @@ export interface ParsedMod {
   statGroup?: string;
   /** Set when this line is already a known trade stat. */
   statId?: string;
-  /** High-tier slot mods that a relaxed search is not allowed to drop. */
+  /** High-tier slot mods. A search may lower these, and only drops them after that fails. */
   anchor?: boolean;
+  /** The mods that make the item. Relaxation does not drop these while any listings still use them. */
+  protected?: boolean;
 }
 
 export interface ParsedItem {
@@ -89,5 +91,5 @@ export const USER_AGENT = "QuickPrice/0.1 (contact: github.com/adzj64)";
 /** Enough comparable listings to call the match high confidence. */
 export const MIN_LISTINGS = 4;
 
-/** Search attempts, including the relaxed ones. One fetch follows the last search. */
-export const MAX_SEARCHES = 6;
+/** Search attempts, including the relaxed ones. One fetch follows the chosen search. */
+export const MAX_SEARCHES = 8;

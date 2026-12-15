@@ -7,6 +7,7 @@ const ANCHOR_SCORE = 80;
 export interface RankedMod extends ParsedMod {
   score: number;
   anchor: boolean;
+  protected: boolean;
 }
 
 export type ScoreItem = {
@@ -30,7 +31,7 @@ export function selectMods(item: ScoreItem): RankedMod[] {
     .filter((mod) => mod.score >= MIN_SCORE);
   ranked = demoteWeakerDamage(ranked);
   ranked.push(...defenceMods(item));
-  ranked.sort((a, b) => b.score - a.score || (b.values[0] ?? 0) - (a.values[0] ?? 0));
+  ranked.sort((a, b) => Number(b.protected) - Number(a.protected) || b.score - a.score);
   return ranked.slice(0, 6);
 }
 
@@ -74,10 +75,51 @@ function scoreOne(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMo
     if (has("energy shield") || has("evasion") || has("increased armour") || has("to armour")) score = Math.max(score, 64);
   }
 
+  if (has("rarity of items found") && !has("map") && !has("per socket") && !has("low life")) {
+    score = Math.max(score, slot === "jewellery" || slot === "jewel" ? 100 : 74);
+  }
+  if ((has("to evasion") || has("to armour") || has("to energy shield")) && slot === "jewellery") {
+    const flat = mod.values[0] ?? 0;
+    if (flat >= 50) score = Math.max(score, 98);
+  }
+  if (has("increased cold damage") || has("increased fire damage") || has("increased lightning damage")) {
+    const roll = mod.values[0] ?? 0;
+    if (roll >= 25 && (slot === "jewellery" || slot === "weapon" || slot === "quiver" || slot === "gloves")) {
+      score = Math.max(score, 72);
+    }
+  }
+
   if (has("light radius") || has("stun threshold") || has("accuracy") || has("players ")) score = Math.min(score, 15);
   if (mod.kind === "rune" || mod.kind === "enchant") score = Math.round(score * 0.55);
+  if (mod.kind === "desecrated" || mod.kind === "crafted") score = Math.max(score, 92);
   score = Math.round(score * tierFactor(mod.tier));
-  return { ...mod, score, anchor: score >= ANCHOR_SCORE };
+  const guard = isProtected(slot, pattern, mod, score);
+  return { ...mod, score, anchor: score >= ANCHOR_SCORE || guard, protected: guard };
+}
+
+/** Mods a buyer pays for. See docs/slot-weights.md. Resist totals are anchors, not guards. */
+function isProtected(slot: string, pattern: string, mod: ParsedMod, score: number): boolean {
+  if (mod.kind === "desecrated" || mod.kind === "crafted") return true;
+  if (/^#% increased attack speed$/.test(pattern)) return slot === "gloves" || slot === "weapon" || slot === "quiver" || slot === "jewel";
+  if (/^adds # to # .*damage to attacks$/.test(pattern) && score >= 80) return true;
+  if (/^# to level of all /.test(pattern)) return true;
+  if (pattern === "#% increased movement speed" && slot === "boots") return true;
+  if (pattern === "#% increased critical hit chance for attacks" || pattern === "#% increased critical hit chance for spells") {
+    return (mod.values[0] ?? 0) >= 15;
+  }
+  if (pattern === "#% increased rarity of items found" && (slot === "jewellery" || slot === "jewel")) {
+    return (mod.tier ?? 3) <= 2 || (mod.values[0] ?? 0) >= 14;
+  }
+  if (pattern === "# to maximum life" && (slot === "body" || slot === "helmet" || slot === "boots" || slot === "belt")) {
+    return (mod.values[0] ?? 0) >= 60;
+  }
+  if ((pattern === "# to evasion rating" || pattern === "# to armour" || pattern === "# to maximum energy shield") && slot === "jewellery") {
+    return (mod.values[0] ?? 0) >= 50;
+  }
+  if ((pattern === "#% increased spell damage" || pattern === "#% increased cast speed") && (slot === "weapon" || slot === "focus" || slot === "shield")) {
+    return true;
+  }
+  return false;
 }
 
 function slotOf(itemClass: string): string {
@@ -123,27 +165,45 @@ function demoteWeakerDamage(mods: RankedMod[]): RankedMod[] {
   const best = Math.max(...attacks.map((mod) => mod.score));
   return mods
     .map((mod) => {
-      if (!attacks.includes(mod) || mod.score >= best * 0.85) return mod;
-      return { ...mod, score: 30, anchor: false };
+      if (!attacks.includes(mod) || mod.score >= best * 0.65) return mod;
+      return { ...mod, score: 30, anchor: false, protected: false };
     })
     .filter((mod) => mod.score >= MIN_SCORE);
 }
 
 function withPseudos(mods: ParsedMod[]): ParsedMod[] {
-  const elemental = mods.filter(isElementalResist);
-  if (elemental.length < 2) return mods;
-  const total = elemental.reduce((sum, mod) => sum + (mod.values[0] ?? 0), 0);
-  const pseudo: ParsedMod = {
-    text: `${total}% total Elemental Resistance`,
-    pattern: "+#% total Elemental Resistance",
-    values: [total],
-    kind: "explicit",
-    tier: Math.min(...elemental.map((mod) => mod.tier ?? 3)),
-    statGroup: "pseudo",
-    statId: "pseudo.pseudo_total_elemental_resistance",
-  };
-  const drop = new Set(elemental);
-  return [...mods.filter((mod) => !drop.has(mod)), pseudo];
+  let next = mods;
+  const elemental = next.filter(isElementalResist);
+  if (elemental.length >= 2) {
+    const total = elemental.reduce((sum, mod) => sum + (mod.values[0] ?? 0), 0);
+    const pseudo: ParsedMod = {
+      text: `${total}% total Elemental Resistance`,
+      pattern: "+#% total Elemental Resistance",
+      values: [total],
+      kind: "explicit",
+      tier: Math.min(...elemental.map((mod) => mod.tier ?? 3)),
+      statGroup: "pseudo",
+      statId: "pseudo.pseudo_total_elemental_resistance",
+    };
+    const drop = new Set(elemental);
+    next = [...next.filter((mod) => !drop.has(mod)), pseudo];
+  }
+  const allRes = next.filter((mod) => /#% to all elemental resistances$/i.test(mod.pattern));
+  if (allRes.length >= 2) {
+    const total = allRes.reduce((sum, mod) => sum + (mod.values[0] ?? 0), 0);
+    const pseudo: ParsedMod = {
+      text: `${total}% total to all Elemental Resistances`,
+      pattern: "+#% total to all Elemental Resistances",
+      values: [total],
+      kind: "explicit",
+      tier: Math.min(...allRes.map((mod) => mod.tier ?? 2)),
+      statGroup: "pseudo",
+      statId: "pseudo.pseudo_total_all_elemental_resistances",
+    };
+    const drop = new Set(allRes);
+    next = [...next.filter((mod) => !drop.has(mod)), pseudo];
+  }
+  return next;
 }
 
 function isElementalResist(mod: ParsedMod): boolean {
@@ -166,6 +226,7 @@ function defenceMods(item: ScoreItem): RankedMod[] {
       kind: "explicit",
       score: 58,
       anchor: false,
+      protected: false,
     });
   };
   add("equipment.ev", `${item.evasion} Evasion`, item.evasion);

@@ -70,6 +70,7 @@ interface SearchResponse {
   id?: string;
   total?: number;
   result?: string[];
+  error?: { message?: string };
 }
 
 let statCache: { at: number; entries: StatEntry[] } | null = null;
@@ -105,13 +106,10 @@ export async function searchItem(options: {
     const body = JSON.stringify(built.body);
     const payload = await postSearch(options.league, body, options.http, options.limiter);
     const total = payload.total ?? payload.result?.length ?? 0;
-    // The first query that finds anything is the one we price. A later, looser
-    // query can have hundreds of cheap leftovers; those must not replace a
-    // handful of listings that still required the valuable mods.
-    if (total > 0) {
-      const confidence = total >= MIN_LISTINGS ? "high" : "low";
-      return await finishSearch({ index, mods: built.mods, payload, total }, options, confidence);
-    }
+    if (payload.error || total <= 0) continue;
+    const droppedAnchor = options.selected.slice(plan.modCount).some((mod) => mod.anchor) || plan.useAltStats;
+    const confidence = !droppedAnchor && total >= MIN_LISTINGS ? "high" : "low";
+    return await finishSearch({ index, mods: built.mods, payload, total }, options, confidence);
   }
   throw new TradeError("No comparable listings.", 0, "");
 }

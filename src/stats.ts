@@ -30,11 +30,18 @@ export function matchStat(
   category: Category,
   catalog: StatEntry[],
 ): StatEntry | undefined {
-  const group = kind === "unique" ? "explicit" : kind;
-  const inGroup = catalog.filter((entry) => entry.group === group);
-  const pool = inGroup.length > 0 ? inGroup : catalog.filter((entry) => entry.group === "explicit");
   const wanted = normalizeStatText(pattern);
-  const hits = pool.filter((entry) => normalizeStatText(stripLocal(entry.text)) === wanted || normalizeStatText(entry.text) === wanted);
+  const matches = (entry: StatEntry) =>
+    normalizeStatText(stripLocal(entry.text)) === wanted || normalizeStatText(entry.text) === wanted;
+  const group = kind === "unique" ? "explicit" : kind;
+  let hits = catalog.filter((entry) => entry.group === group && matches(entry));
+  if (hits.length === 0 && group !== "explicit") {
+    const fallback = group === "desecrated" ? ["crafted", "explicit"] : ["desecrated", "explicit"];
+    for (const name of fallback) {
+      hits = catalog.filter((entry) => entry.group === name && matches(entry));
+      if (hits.length > 0) break;
+    }
+  }
   if (hits.length === 0) return undefined;
   const wantLocal = preferLocal(category, pattern);
   if (wantLocal) return hits.find((entry) => /\(local\)/i.test(entry.text)) ?? hits[0];
@@ -52,6 +59,20 @@ export function normalizeStatText(text: string): string {
     .replace(/\+\s*#/g, "#")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** The other trade id for the same line: global instead of local, or a desecrated/crafted twin. */
+export function altStat(stat: StatEntry, pattern: string, catalog: StatEntry[]): StatEntry | undefined {
+  const wanted = normalizeStatText(pattern);
+  const twins = catalog.filter((entry) => {
+    if (entry.id === stat.id) return false;
+    return normalizeStatText(stripLocal(entry.text)) === wanted || normalizeStatText(entry.text) === wanted;
+  });
+  if (/\(local\)/i.test(stat.text)) {
+    const global = twins.find((entry) => entry.group === stat.group && !/\(local\)/i.test(entry.text));
+    if (global) return global;
+  }
+  return twins.find((entry) => entry.group === "desecrated") ?? twins.find((entry) => entry.group === "crafted");
 }
 
 function preferLocal(category: Category, pattern: string): boolean {

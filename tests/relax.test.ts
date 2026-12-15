@@ -14,7 +14,7 @@ const mods: ParsedMod[] = [1, 2, 3, 4].map((value) => ({
 describe("relaxation", () => {
   it("starts tight and then drops mods, floors, and item level", () => {
     const plans = buildRelaxPlans(mods);
-    expect(plans.length).toBeLessThanOrEqual(6);
+    expect(plans.length).toBeLessThanOrEqual(8);
     expect(plans[0]).toMatchObject({ modCount: 4, ratio: 0.9, useCorruption: true });
     expect(plans[1].ratio).toBeLessThan(plans[0].ratio);
     const dropped = plans.find((plan) => plan.modCount < plans[0].modCount);
@@ -24,7 +24,7 @@ describe("relaxation", () => {
   });
 
   it("does not drop anchor mods", () => {
-    const anchored = mods.map((mod, index) => ({ ...mod, anchor: index < 2 }));
+    const anchored = mods.map((mod, index) => ({ ...mod, anchor: index < 2, protected: index < 2 }));
     const plans = buildRelaxPlans(anchored);
     expect(plans.every((plan) => plan.modCount >= 2)).toBe(true);
   });

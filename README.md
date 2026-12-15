@@ -2,7 +2,7 @@
 
 A small always-on-top price check for Path of Exile 2 on Windows.
 
-Hover an item and press **Ctrl+D**. While Path of Exile is the focused window, that one keypress sends a single Ctrl+Alt+C (the game's advanced copy, with mod tiers) and then reads the clipboard. The previous clipboard text is put back. Nothing else is sent: no clicks, no second key, no memory reads. If the game is not focused, Ctrl+D only reads the clipboard. The tray menu **Price clipboard** does the same, with no keystroke. The overlay opens in the centre of the monitor the game is on.
+Hover an item and press **Ctrl+D**. While Path of Exile is the focused window, that one keypress sends a single Ctrl+Alt+C (the game's advanced copy, with mod tiers) and then reads the clipboard. The previous clipboard text is put back. Nothing else is sent: no clicks, no second key, no memory reads. If the game is not focused, Ctrl+D only reads the clipboard. The tray menu **Price clipboard** does the same, with no keystroke. The overlay opens in the centre of the monitor the game is on and does not take focus, so the next Ctrl+D still copies.
 
 The app sits in the system tray. **Show** opens the window. If Ctrl+D cannot be registered, the window opens on its own and says so.
 
@@ -14,7 +14,7 @@ For a rare, unique, or other gear piece it reads the mods and weights them by ti
 
 It searches the public PoE 2 trade API (`POST /api/trade2/search/poe2/{league}`, then `GET /api/trade2/fetch`). No login and no POESESSID. If a search finds nothing, the next one is looser, at most six tries. The first search that finds any listings is the one that is priced, so a later search full of cheap leftovers cannot replace a few listings that still required the valuable mods. Four or more listings is a normal result. Fewer is shown with a low-confidence note, and the **list at** price is a little under the cheapest listing that sits with the rest of that set (a lone 1-exalted outlier under divine prices is ignored). Low, median, and high are those listings, in exalted or divine. The mods that were searched are listed. **Open trade** opens that exact search.
 
-Stackables (currency, runes, soul cores, uncut gems, omens, and lineage gems when poe.ninja lists them) use the [poe.ninja PoE 2 economy API](https://poe.ninja/docs/api). The league list defaults to the current softcore trade league from `https://web.poecdn.com/api/trade2/data/leagues`, and falls back to poe.ninja's league list. Nothing is hardcoded.
+Stackables use the [poe.ninja PoE 2 economy API](https://poe.ninja/docs/api). Every exchange category they document is checked (currency, fragments, abyss bones, uncut gems, lineage gems, essences, soul cores, idols, runes, omens, expedition, liquid emotions, catalysts, verisium, and forgemarks). If the item is not in any of them, one bulk-exchange search prices it. The league list defaults to the current softcore trade league from `https://web.poecdn.com/api/trade2/data/leagues`, and falls back to poe.ninja's league list. Nothing is hardcoded.
 
 ### Why poe.ninja for stackables
 

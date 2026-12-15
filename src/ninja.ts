@@ -4,13 +4,43 @@ import type { HttpClient, ParsedItem } from "./types";
 
 const NINJA = "https://poe.ninja/poe2/api/economy";
 
-/** Categories that cover currency, gems, runes, soul cores, and omens. */
+/**
+ * Every exchange category poe.ninja documents for PoE 2.
+ * https://poe.ninja/docs/api (PoE 2 type table, fetched 15 Dec 2026).
+ */
+export const NINJA_TYPES = [
+  "Currency",
+  "Fragments",
+  "Abyss",
+  "UncutGems",
+  "LineageSupportGems",
+  "Essences",
+  "SoulCores",
+  "Idols",
+  "Runes",
+  "Ritual",
+  "Expedition",
+  "Delirium",
+  "Breach",
+  "Verisium",
+  "Forgemarks",
+] as const;
+
 const TYPES_BY_HINT: { test: (item: ParsedItem) => boolean; types: string[] }[] = [
+  { test: (item) => /bone|collarbone|jawbone|cranium|rib|abyss/i.test(item.name), types: ["Abyss"] },
   { test: (item) => /socketable/i.test(item.itemClass) && /rune/i.test(item.name), types: ["Runes"] },
-  { test: (item) => /soul core/i.test(item.name) || /socketable/i.test(item.itemClass), types: ["SoulCores", "Runes"] },
+  { test: (item) => /soul core/i.test(item.name), types: ["SoulCores"] },
   { test: (item) => /omen/i.test(item.itemClass) || /omen/i.test(item.name), types: ["Ritual"] },
   { test: (item) => /uncut|gem/i.test(item.itemClass) || item.rarity === "Gem", types: ["UncutGems", "LineageSupportGems"] },
-  { test: () => true, types: ["Currency", "Fragments", "Essences"] },
+  { test: (item) => /essence/i.test(item.name), types: ["Essences"] },
+  { test: (item) => /logbook|expedition|saga|coinage/i.test(item.name), types: ["Expedition"] },
+  { test: (item) => /emotion|delirium/i.test(item.name), types: ["Delirium"] },
+  { test: (item) => /catalyst|breach/i.test(item.name), types: ["Breach"] },
+  { test: (item) => /crest of the|verisium/i.test(item.name), types: ["Verisium"] },
+  { test: (item) => /forgemark|bloodmark/i.test(item.name), types: ["Forgemarks"] },
+  { test: (item) => /idol/i.test(item.name) || /idol/i.test(item.itemClass), types: ["Idols"] },
+  { test: (item) => /ultimatum/i.test(item.name), types: ["Fragments"] },
+  { test: () => true, types: ["Currency", "Fragments"] },
 ];
 
 interface NinjaLine {
@@ -81,6 +111,7 @@ export function typesFor(item: ParsedItem): string[] {
     if (!hint.test(item)) continue;
     for (const type of hint.types) if (!list.includes(type)) list.push(type);
   }
+  for (const type of NINJA_TYPES) if (!list.includes(type)) list.push(type);
   return list;
 }
 
@@ -91,6 +122,9 @@ async function loadOverview(league: string, type: string, http: HttpClient): Pro
   const url = `${NINJA}/exchange/current/overview?league=${encodeURIComponent(league)}&type=${encodeURIComponent(type)}`;
   const response = await http.request(url, { headers: tradeHeaders() });
   if (response.status >= 400) {
+    if (type !== "Currency" && response.status < 500) {
+      return { at: 0, lines: [], rates: { exaltedPerDivine: 1, chaosPerDivine: 1, divinePerUnit: new Map() } };
+    }
     throw new Error(`poe.ninja ${type} returned ${response.status}`);
   }
   const payload = JSON.parse(response.body) as {

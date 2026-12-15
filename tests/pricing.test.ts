@@ -54,7 +54,10 @@ describe("gloom fist gloves", () => {
     const plans = buildRelaxPlans(selected);
     const anchors = selected.filter((mod) => mod.anchor).length;
     expect(anchors).toBeGreaterThanOrEqual(3);
-    for (const plan of plans) expect(plan.modCount).toBeGreaterThanOrEqual(anchors);
+    const guards = selected.filter((mod) => mod.protected).length;
+    expect(guards).toBeGreaterThanOrEqual(2);
+    for (const plan of plans) expect(plan.modCount).toBeGreaterThanOrEqual(guards);
+    expect(plans.some((plan) => plan.ratio === 0.7 && plan.modCount === selected.length)).toBe(true);
     const first = buildTradeQuery(item, plans[0], selected, catalog);
     const ids = first.mods.map((mod) => mod.statId);
     expect(ids).toContain("explicit.stat_210067635");
@@ -125,6 +128,46 @@ describe("gloom fist gloves", () => {
     expect(found.queryId).toBe("tight");
     expect(found.listings.map((listing) => listing.amount)).toEqual([7, 12]);
   });
+
+  it("keeps lowering, then drops filler, and still prices attack speed plus fire when the strict searches are empty", async () => {
+    let searches = 0;
+    const http: HttpClient = {
+      async request(url, init) {
+        if (!url.includes("/search/")) {
+          return {
+            status: 200,
+            headers: {},
+            body: JSON.stringify({ result: [{ listing: { price: { amount: 6, currency: "divine" } } }] }),
+          };
+        }
+        searches += 1;
+        const body = JSON.parse(init?.body ?? "{}") as { query: { stats: { filters: { id: string }[] }[] } };
+        const ids = body.query.stats[0].filters.map((filter) => filter.id);
+        const strict = ids.some((id) => id.includes("pseudo"));
+        return {
+          status: 200,
+          headers: {},
+          body: JSON.stringify(strict ? { id: "none", total: 0, result: [] } : { id: "attack", total: 4, result: ["a"] }),
+        };
+      },
+    };
+    const found = await searchItem({
+      item,
+      selected,
+      league: "HC Test",
+      http,
+      limiter: new RateLimiter(),
+      rates: { exaltedPerDivine: 145, chaosPerDivine: 26, divinePerUnit: new Map() },
+      catalog,
+    });
+    expect(searches).toBeGreaterThan(1);
+    expect(found.queryId).toBe("attack");
+    expect(found.confidence).toBe("low");
+    const ids = found.mods.map((mod) => mod.statId);
+    expect(ids).toContain("explicit.stat_210067635");
+    expect(ids).toContain("explicit.stat_1573130764");
+    expect(ids.some((id) => id?.includes("pseudo"))).toBe(false);
+  });
 });
 
 describe("other item classes", () => {
@@ -147,6 +190,6 @@ describe("other item classes", () => {
     const selected = selectMods(read("bow-rare-advanced.txt"));
     expect(selected.filter((mod) => /adds # to #/i.test(mod.pattern)).length).toBeGreaterThanOrEqual(1);
     expect(selected.some((mod) => /accuracy|light radius/i.test(mod.pattern))).toBe(false);
-    expect(buildRelaxPlans(selected).every((plan) => plan.modCount >= selected.filter((mod) => mod.anchor).length)).toBe(true);
+    expect(buildRelaxPlans(selected).every((plan) => plan.modCount >= selected.filter((mod) => mod.protected).length)).toBe(true);
   });
 });

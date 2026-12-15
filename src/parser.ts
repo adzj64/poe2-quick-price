@@ -191,9 +191,11 @@ function kindFromHeader(header: string): ModKind {
   if (text.includes("enchant")) return "enchant";
   if (text.includes("desecrated")) return "desecrated";
   if (text.includes("fractured")) return "fractured";
-  if (text.includes("crafted")) return "crafted";
+  if (text.includes("crafted") || text.includes("verisium") || text.includes("forgemark") || text.includes("alloy") || text.includes("scourge")) {
+    return "crafted";
+  }
   if (text.includes("unique")) return "unique";
-  if (text.includes("rune")) return "rune";
+  if (text.includes("rune") || text.includes("augment")) return "rune";
   return "explicit";
 }
 

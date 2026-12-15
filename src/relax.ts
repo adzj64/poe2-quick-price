@@ -2,6 +2,7 @@ import { MAX_SEARCHES } from "./types";
 
 export interface RankedForRelax {
   anchor?: boolean;
+  protected?: boolean;
   text?: string;
 }
 
@@ -15,6 +16,8 @@ export interface RelaxPlan {
   useQuality: boolean;
   useSockets: boolean;
   useCorruption: boolean;
+  /** Retry the same mods with the other trade stat (global instead of local, desecrated instead of explicit). */
+  useAltStats: boolean;
 }
 
 /**
@@ -28,18 +31,19 @@ export interface RelaxPlan {
  */
 export function buildRelaxPlans(selected: RankedForRelax[]): RelaxPlan[] {
   const count = selected.length;
-  const anchors = selected.filter((mod) => mod.anchor).length;
-  const minKeep = count === 0 ? 0 : Math.max(anchors, 1);
+  const guards = selected.filter((mod) => mod.protected).length;
+  const minKeep = count === 0 ? 0 : Math.max(guards, 1);
   const drafts: RelaxPlan[] = [];
   if (count === 0) {
-    drafts.push(plan(0, 0, 99, false, false));
+    drafts.push(plan(0, 0, 99, false, false, false));
   } else {
-    drafts.push(plan(count, 0.9, 5, true, true));
-    drafts.push(plan(count, 0.8, 8, true, false));
+    drafts.push(plan(count, 0.9, 5, true, true, false));
+    drafts.push(plan(count, 0.8, 12, true, false, false));
+    drafts.push(plan(count, 0.7, 99, false, false, false));
     for (let keep = count - 1; keep >= minKeep; keep -= 1) {
-      drafts.push(plan(keep, 0.8, 8, true, false));
+      drafts.push(plan(keep, 0.8, 99, false, false, false));
     }
-    drafts.push(plan(minKeep, 0.7, 12, true, false));
+    drafts.push(plan(minKeep, 0.75, 99, false, false, true));
   }
   const unique: RelaxPlan[] = [];
   for (const step of drafts) {
@@ -57,6 +61,7 @@ function plan(
   ilvlDelta: number,
   useCorruption: boolean,
   useSockets: boolean,
+  useAltStats: boolean,
 ): RelaxPlan {
   return {
     modCount,
@@ -65,6 +70,7 @@ function plan(
     useQuality: ratio >= 0.9,
     useSockets,
     useCorruption,
+    useAltStats,
   };
 }
 
@@ -75,7 +81,8 @@ function samePlan(a: RelaxPlan, b: RelaxPlan): boolean {
     a.ilvlDelta === b.ilvlDelta &&
     a.useQuality === b.useQuality &&
     a.useSockets === b.useSockets &&
-    a.useCorruption === b.useCorruption
+    a.useCorruption === b.useCorruption &&
+    a.useAltStats === b.useAltStats
   );
 }
 

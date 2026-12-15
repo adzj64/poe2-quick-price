@@ -1,3 +1,4 @@
+import { lookupExchange } from "./exchange";
 import { parseTradeLeagues, parseNinjaLeagues, pickSoftcoreLeague, type League } from "./leagues";
 import { loadRates, lookupStackable } from "./ninja";
 import { tradeHeaders } from "./http";
@@ -113,9 +114,35 @@ export async function priceCheck(
       }
     }
     if (item.stackable) {
+      try {
+        const rates = await loadRates(chosen, http);
+        const exchanged = await lookupExchange(item, chosen, http, limiter, rates);
+        if (exchanged) {
+          return {
+            ok: true,
+            item,
+            league: chosen,
+            source: "trade",
+            listAt: moneyFromExalted(undercutExalted(exchanged.stack.exalted), rates),
+            unit: exchanged.perUnit,
+            stackSize: exchanged.stackSize,
+            low: exchanged.stack,
+            median: exchanged.stack,
+            high: exchanged.stack,
+            mods: [],
+            listings: 1,
+            total: 1,
+            relaxedSteps: 0,
+            tradeUrl: exchanged.tradeUrl,
+            note: `No poe.ninja price. Trade exchange, cheapest offer with ${exchanged.stock} in stock.`,
+          };
+        }
+      } catch (error) {
+        return { ok: false, error: errorMessage(error), item, league: chosen, mods: [] };
+      }
       return {
         ok: false,
-        error: `No poe.ninja price for ${item.name} in ${chosen}.`,
+        error: `No poe.ninja or exchange price for ${item.name} in ${chosen}.`,
         item,
         league: chosen,
         mods: [],

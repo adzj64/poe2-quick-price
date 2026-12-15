@@ -82,7 +82,7 @@ async fn http_request(req: HttpReq) -> Result<HttpRes, String> {
         }
     }
     let body = response.text().await.map_err(|err| err.to_string())?;
-    let note = if status >= 400 { &body } else { "" };
+    let note = if status >= 400 || body.len() <= 500 { body.as_str() } else { "" };
     let log_path = write_trade_log(&req.method, &req.url, Some(status), &headers, note);
     Ok(HttpRes {
         status,
@@ -218,10 +218,12 @@ fn reveal(app: &tauri::AppHandle) {
         append_app_log("show failed: overlay window missing");
         return;
     };
+    let game = game_window();
     center_on_game_monitor(&window);
     let _ = window.show();
     let _ = window.unminimize();
-    let _ = window.set_focus();
+    // Showing the overlay must not take focus. The next Ctrl+D only copies while the game is focused.
+    restore_game_focus(game);
 }
 
 fn request_price(app: &tauri::AppHandle, source: &str) {
@@ -269,7 +271,7 @@ fn copy_hovered_item(app: &tauri::AppHandle) -> String {
         return previous;
     }
     let mut copied = String::new();
-    for _ in 0..12 {
+    for _ in 0..20 {
         std::thread::sleep(std::time::Duration::from_millis(40));
         if let Ok(text) = app.clipboard().read_text() {
             if text != previous && text.contains("Rarity:") {
@@ -365,6 +367,30 @@ fn cursor_position() -> (i32, i32) {
     }
 }
 
+fn game_window() -> isize {
+    #[cfg(windows)]
+    {
+        return windows::poe_hwnd();
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+fn restore_game_focus(hwnd: isize) {
+    #[cfg(windows)]
+    {
+        if hwnd != 0 {
+            windows::focus_hwnd(hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+}
+
 fn game_is_focused() -> bool {
     #[cfg(windows)]
     {
@@ -419,12 +445,32 @@ mod windows {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetDesktopWindow, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+        SetForegroundWindow,
     };
 
     pub fn poe_focused() -> bool {
         unsafe {
             let hwnd = GetForegroundWindow();
             !hwnd.is_null() && poe_window(hwnd)
+        }
+    }
+
+    pub fn poe_hwnd() -> isize {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() || !poe_window(hwnd) {
+                return 0;
+            }
+            hwnd as isize
+        }
+    }
+
+    pub fn focus_hwnd(hwnd: isize) {
+        unsafe {
+            let window = hwnd as HWND;
+            if !window.is_null() {
+                SetForegroundWindow(window);
+            }
         }
     }
 

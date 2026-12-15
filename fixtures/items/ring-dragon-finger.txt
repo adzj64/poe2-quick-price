@@ -1,0 +1,24 @@
+Item Class: Rings
+Rarity: Rare
+Dragon Finger
+Prismatic Ring
+--------
+Requires: Level 60
+--------
+Item Level: 79
+--------
+{ Implicit Modifier — Elemental, Resistance }
++9(6-10)% to all Elemental Resistances
+--------
+{ Desecrated Prefix Modifier "Conqueror's" (Tier: 1) — Defences }
++182(140-200) to Evasion Rating (desecrated)
+{ Prefix Modifier "Burning" (Tier: 2) — Damage, Fire, Attack }
+Adds 25(20-32) to 39(34-48) Fire Damage to Attacks
+{ Prefix Modifier "Freezing" (Tier: 2) — Damage, Cold }
+38(30-42)% increased Cold Damage
+{ Suffix Modifier "of the Sage" (Tier: 4) — Attribute }
++32(28-36) to Intelligence
+{ Suffix Modifier "of the Prism" (Tier: 2) — Elemental, Resistance }
++12(10-15)% to all Elemental Resistances
+{ Suffix Modifier "of Plunder" (Tier: 1) — Drop }
+15(12-16)% increased Rarity of Items found

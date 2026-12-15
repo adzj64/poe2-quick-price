@@ -1,6 +1,6 @@
 import { scaledMin } from "./relax";
 import type { RelaxPlan } from "./relax";
-import { matchStat } from "./stats";
+import { altStat, matchStat } from "./stats";
 import type { ParsedItem, ParsedMod, StatEntry } from "./types";
 
 export interface QueryMod {
@@ -36,9 +36,10 @@ export function buildTradeQuery(
       mods.push({ text: mod.text, pattern: mod.pattern, statId: id, min, kind: mod.kind });
       continue;
     }
-    const stat = mod.statId
+    let stat = mod.statId
       ? catalog.find((entry) => entry.id === mod.statId) ?? { id: mod.statId, text: mod.pattern, group: mod.statGroup ?? "explicit" }
       : matchStat(mod.pattern, mod.kind, item.category, catalog);
+    if (plan.useAltStats && stat) stat = altStat(stat, mod.pattern, catalog) ?? stat;
     mods.push({ text: mod.text, pattern: mod.pattern, statId: stat?.id, min, kind: mod.kind });
     if (stat) filters.push({ id: stat.id, value: { min }, disabled: false });
   }
@@ -64,7 +65,7 @@ export function buildTradeQuery(
   }
 
   const misc: Record<string, unknown> = {};
-  if (plan.useCorruption) misc.corrupted = { option: item.corrupted ? "true" : "false" };
+  if (item.corrupted && plan.useCorruption) misc.corrupted = { option: "true" };
   if (item.gemLevel) misc.gem_level = { min: item.gemLevel };
 
   if (plan.useSockets && item.sockets >= 2) equipment.rune_sockets = { min: item.sockets };
