@@ -1,6 +1,13 @@
 use std::collections::HashMap;
+use std::fs::{create_dir_all, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+
+static TRADE_LOG: Mutex<()> = Mutex::new(());
 
 #[derive(Deserialize)]
 struct HttpReq {
@@ -11,10 +18,12 @@ struct HttpReq {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HttpRes {
     status: u16,
     headers: HashMap<String, String>,
     body: String,
+    log_path: Option<String>,
 }
 
 fn host_allowed(url: &str) -> bool {
@@ -43,7 +52,17 @@ async fn http_request(req: HttpReq) -> Result<HttpRes, String> {
     if let Some(body) = req.body {
         builder = builder.body(body);
     }
-    let response = builder.send().await.map_err(|err| err.to_string())?;
+    let response = match builder.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            let log_path = write_trade_log(&req.method, &req.url, None, &HashMap::new(), &err.to_string());
+            let where_logged = log_path
+                .as_deref()
+                .map(|path| format!(" Details were saved to {path}."))
+                .unwrap_or_default();
+            return Err(format!("Could not reach the trade site.{where_logged}"));
+        }
+    };
     let status = response.status().as_u16();
     let mut headers = HashMap::new();
     for (key, value) in response.headers() {
@@ -52,7 +71,110 @@ async fn http_request(req: HttpReq) -> Result<HttpRes, String> {
         }
     }
     let body = response.text().await.map_err(|err| err.to_string())?;
-    Ok(HttpRes { status, headers, body })
+    let note = if status >= 400 { &body } else { "" };
+    let log_path = write_trade_log(&req.method, &req.url, Some(status), &headers, note);
+    Ok(HttpRes {
+        status,
+        headers,
+        body,
+        log_path,
+    })
+}
+
+fn trade_log_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("quick-price").join("trade.log")
+}
+
+fn is_trade_host(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(|host| host.to_string()))
+        .is_some_and(|host| host == "www.pathofexile.com" || host == "web.poecdn.com")
+}
+
+fn keep_header(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if name.contains("cookie") || name == "authorization" {
+        return false;
+    }
+    matches!(
+        name.as_str(),
+        "server" | "content-type" | "cf-ray" | "cf-mitigated" | "retry-after" | "age" | "cache-control"
+    ) || name.starts_with("x-rate-limit")
+}
+
+/// Append one trade response to `%LOCALAPPDATA%\quick-price\trade.log` (or the home directory).
+fn write_trade_log(
+    method: &str,
+    url: &str,
+    status: Option<u16>,
+    headers: &HashMap<String, String>,
+    note: &str,
+) -> Option<String> {
+    if !is_trade_host(url) {
+        return None;
+    }
+    let path = trade_log_path();
+    let _guard = TRADE_LOG.lock().ok()?;
+    create_dir_all(path.parent()?).ok()?;
+    let mut file = OpenOptions::new().create(true).append(true).open(&path).ok()?;
+    let mut entry = format!("\n---\n{}\n{method} {url}\n", iso_now());
+    if let Some(status) = status {
+        entry.push_str(&format!("status: {status}\n"));
+    }
+    let mut names: Vec<&String> = headers.keys().filter(|name| keep_header(name)).collect();
+    names.sort();
+    for name in names {
+        if let Some(value) = headers.get(name) {
+            entry.push_str(name);
+            entry.push_str(": ");
+            entry.push_str(value);
+            entry.push('\n');
+        }
+    }
+    if !note.is_empty() {
+        let snippet: String = note.chars().take(500).collect();
+        entry.push_str("body: ");
+        entry.push_str(&snippet.replace('\n', " "));
+        entry.push('\n');
+    }
+    file.write_all(entry.as_bytes()).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+fn iso_now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86400);
+    let tod = secs.rem_euclid(86400) as u32;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        tod / 3600,
+        (tod / 60) % 60,
+        tod % 60
+    )
+}
+
+/// Days since the Unix epoch to a civil date. Howard Hinnant's `civil_from_days`.
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    (year as i32, month as u32, day as u32)
 }
 
 #[tauri::command]

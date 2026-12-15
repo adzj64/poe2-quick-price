@@ -4,7 +4,7 @@ import { buildTradeQuery } from "./query";
 import { RateLimiter } from "./rateLimit";
 import { buildRelaxPlans } from "./relax";
 import { parseStatCatalog } from "./stats";
-import { MIN_LISTINGS, type HttpClient, type ParsedItem, type ParsedMod, type StatEntry } from "./types";
+import { MIN_LISTINGS, type HttpClient, type HttpResponse, type ParsedItem, type ParsedMod, type StatEntry } from "./types";
 import type { QueryMod } from "./query";
 import type { RelaxPlan } from "./relax";
 
@@ -16,9 +16,35 @@ export class TradeError extends Error {
     message: string,
     readonly status: number,
     readonly body: string,
+    readonly headers: Record<string, string> = {},
+    readonly logPath?: string,
   ) {
     super(message);
   }
+}
+
+/** 403 from the trade site, or a Cloudflare challenge page. */
+export function isTradeBlocked(status: number, headers: Record<string, string>, body: string): boolean {
+  if (status === 403) return true;
+  const lower: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) lower[key.toLowerCase()] = value.toLowerCase();
+  if (lower["cf-mitigated"]?.includes("challenge")) return true;
+  return /just a moment|attention required|cf-browser-verification/i.test(body);
+}
+
+export function tradeFailureMessage(error: TradeError): string {
+  if (error.status === 429) {
+    return "The trade site asked us to slow down. Wait a moment and press the hotkey again.";
+  }
+  if (isTradeBlocked(error.status, error.headers, error.body)) {
+    const saved = error.logPath ? ` Details were saved to ${error.logPath}.` : "";
+    return `The trade site blocked this request.${saved}`;
+  }
+  return error.status > 0 ? `${error.message}.` : error.message;
+}
+
+function httpFailure(what: string, response: HttpResponse): TradeError {
+  return new TradeError(`${what} ${response.status}`, response.status, response.body, response.headers, response.logPath);
 }
 
 export interface ListingPrice {
@@ -54,7 +80,7 @@ export async function loadStatCatalog(http: HttpClient, limiter: RateLimiter): P
   await limiter.acquire();
   const response = await http.request(`${CDN}/api/trade2/data/stats`, { headers: tradeHeaders() });
   limiter.observe(response.headers);
-  if (response.status >= 400) throw new TradeError(`Stat data ${response.status}`, response.status, response.body);
+  if (response.status >= 400) throw httpFailure("Stat data", response);
   const entries = parseStatCatalog(JSON.parse(response.body));
   statCache = { at: Date.now(), entries };
   return entries;
@@ -127,12 +153,12 @@ async function postSearch(league: string, body: string, http: HttpClient, limite
       body,
     });
     limiter.observe(retry.headers);
-    if (retry.status >= 400) throw new TradeError(`Trade search ${retry.status}`, retry.status, retry.body);
+    if (retry.status >= 400) throw httpFailure("Trade search", retry);
     const payload = JSON.parse(retry.body) as SearchResponse;
     searchCache.set(cacheKey, { at: Date.now(), payload });
     return payload;
   }
-  if (response.status >= 400) throw new TradeError(`Trade search ${response.status}`, response.status, response.body);
+  if (response.status >= 400) throw httpFailure("Trade search", response);
   const payload = JSON.parse(response.body) as SearchResponse;
   searchCache.set(cacheKey, { at: Date.now(), payload });
   return payload;
@@ -150,7 +176,7 @@ async function fetchPrices(
     headers: tradeHeaders({ Referer: "https://www.pathofexile.com/trade2" }),
   });
   options.limiter.observe(response.headers);
-  if (response.status >= 400) throw new TradeError(`Trade fetch ${response.status}`, response.status, response.body);
+  if (response.status >= 400) throw httpFailure("Trade fetch", response);
   const data = JSON.parse(response.body) as {
     result?: { listing?: { price?: { amount?: number; currency?: string }; account?: { name?: string } } }[];
   };

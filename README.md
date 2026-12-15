@@ -30,9 +30,25 @@ This is a read-only tool, in the same spirit as Exiled Exchange 2.
 - It does not automate trades, whispers, or listings.
 - It does not ask you to log in.
 
+## Try it on Windows without installing Node or Rust
+
+The installer is built by GitHub Actions on `windows-latest` and uploaded as a workflow artifact. It is not signed.
+
+1. Open the [Windows installer workflow](https://github.com/adzj64/poe2-quick-price/actions/workflows/windows.yml) and pick the latest run on this branch.
+2. Download the **quick-price-windows** artifact and unzip it.
+3. Run the `*-setup.exe` inside.
+
+Windows SmartScreen will warn that the app is unrecognized, because the installer is unsigned. Choose **More info**, then **Run anyway**. That warning goes away only after the binary is signed.
+
+If a gear price fails, the window says **the trade site blocked this request** and writes the status and response headers to:
+
+`%LOCALAPPDATA%\quick-price\trade.log`
+
+That is usually `C:\Users\<you>\AppData\Local\quick-price\trade.log`. Send that file back. A successful search is logged there too, so the first home run is useful either way. Cookies and authorization headers are not written.
+
 ## Build and run on Windows
 
-You need Node.js 22+, the [Rust toolchain](https://rustup.rs) (stable, 1.92 or newer), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) (Visual Studio C++ build tools and the WebView2 runtime, which Windows 11 already has).
+You need Node.js 22+, the [Rust toolchain](https://rustup.rs) (stable, 1.92 or newer), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) (Visual Studio C++ build tools and the WebView2 runtime, which Windows 11 already has). The Actions build above is the way to try it without installing those.
 
 ```bash
 npm install
@@ -62,7 +78,7 @@ Item text lives in `fixtures/items/`. It is real clipboard text from MIT-license
 
 ## Known gaps
 
-- Gear prices need `www.pathofexile.com` search and fetch. Static data (leagues, stat ids) is on `web.poecdn.com`, which answers without a browser check. The search endpoint can return HTTP 403 to datacenter addresses. From a home Windows PC it is the same request the trade site makes.
+- Gear prices need `www.pathofexile.com` search and fetch. Static data (leagues, stat ids) is on `web.poecdn.com`, which answers without a browser check. The search endpoint can return HTTP 403 to datacenter addresses. The overlay then says the trade site blocked the request and records the status and headers in `%LOCALAPPDATA%\quick-price\trade.log`. From a home Windows PC it is the same public request.
 - Waystones are priced on the trade site. poe.ninja's public categories do not list them.
 - One socket is ignored. Two or more become a minimum, then the relax steps can drop that filter.
 - Mod text is matched to the official stat list. A mod the list does not phrase the same way is shown as unmatched and is not sent.

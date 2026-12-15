@@ -61,6 +61,8 @@ export interface HttpResponse {
   status: number;
   headers: Record<string, string>;
   body: string;
+  /** Set by the desktop shell when this response was written to the local trade log. */
+  logPath?: string;
 }
 
 export interface HttpClient {

@@ -5,7 +5,7 @@ import { median, moneyFromExalted, undercutExalted, type Money, type Rates } fro
 import { selectMods } from "./mods";
 import { parseItem } from "./parser";
 import { RateLimiter } from "./rateLimit";
-import { loadStatCatalog, searchItem, TradeError } from "./trade";
+import { loadStatCatalog, searchItem, TradeError, tradeFailureMessage } from "./trade";
 import type { QueryMod } from "./query";
 import type { HttpClient, ParsedItem } from "./types";
 
@@ -176,10 +176,6 @@ export async function priceCheck(
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof TradeError) {
-    if (error.status === 403) return "The trade site refused the request (403). It still works from a normal home connection.";
-    if (error.status === 429) return "Trade rate limit hit. Wait a moment and press the hotkey again.";
-    return error.message;
-  }
+  if (error instanceof TradeError) return tradeFailureMessage(error);
   return error instanceof Error ? error.message : String(error);
 }
