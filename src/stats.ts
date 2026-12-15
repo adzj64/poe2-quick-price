@@ -33,7 +33,8 @@ export function matchStat(
   const group = kind === "unique" ? "explicit" : kind;
   const inGroup = catalog.filter((entry) => entry.group === group);
   const pool = inGroup.length > 0 ? inGroup : catalog.filter((entry) => entry.group === "explicit");
-  const hits = pool.filter((entry) => stripLocal(entry.text) === pattern || entry.text === pattern);
+  const wanted = normalizeStatText(pattern);
+  const hits = pool.filter((entry) => normalizeStatText(stripLocal(entry.text)) === wanted || normalizeStatText(entry.text) === wanted);
   if (hits.length === 0) return undefined;
   const wantLocal = preferLocal(category, pattern);
   if (wantLocal) return hits.find((entry) => /\(local\)/i.test(entry.text)) ?? hits[0];
@@ -44,11 +45,19 @@ function stripLocal(text: string): string {
   return text.replace(/\s*\(local\)\s*/gi, " ").replace(/\s+/g, " ").trim();
 }
 
+/** `+#%` and `#%` are the same placeholder, and the trade text is not case sensitive. */
+export function normalizeStatText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\+\s*#/g, "#")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function preferLocal(category: Category, pattern: string): boolean {
   const text = pattern.toLowerCase();
-  if (category === "weapon") {
-    return /attack speed|physical damage|critical hit chance|accuracy|adds # to #/.test(text);
+  if (category === "weapon" || category === "armour") {
+    return /attack speed|physical damage|critical hit chance|accuracy|adds # to #|energy shield|armour|evasion|block/.test(text);
   }
-  if (category === "armour") return /energy shield|armour|evasion|block/.test(text);
   return false;
 }

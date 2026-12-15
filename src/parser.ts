@@ -149,6 +149,15 @@ function readProperties(item: ParsedItem, lines: string[], requirements: boolean
     } else if (key === "waystone tier") {
       const n = firstNumber(value);
       if (n !== undefined) item.waystoneTier = n;
+    } else if (key === "evasion" || key === "evasion rating") {
+      const n = firstNumber(value);
+      if (n !== undefined) item.evasion = n;
+    } else if (key === "armour") {
+      const n = firstNumber(value);
+      if (n !== undefined) item.armour = n;
+    } else if (key === "energy shield") {
+      const n = firstNumber(value);
+      if (n !== undefined) item.energyShield = n;
     } else if (key === "level" && !requirements && item.rarity === "Gem") {
       const n = firstNumber(value);
       if (n !== undefined) item.gemLevel = n;
@@ -159,15 +168,18 @@ function readProperties(item: ParsedItem, lines: string[], requirements: boolean
 function parseModLines(lines: string[]): ParsedMod[] {
   const mods: ParsedMod[] = [];
   let kind: ModKind = "explicit";
+  let tier: number | undefined;
   for (const line of lines) {
     if (line.startsWith("{") && line.endsWith("}")) {
       kind = kindFromHeader(line);
+      const tierMatch = /tier:\s*(\d+)/i.exec(line);
+      tier = tierMatch ? Number(tierMatch[1]) : undefined;
       continue;
     }
     if (/^note:/i.test(line) || /^grants skill:/i.test(line)) continue;
     if (/levels from gem/i.test(line) || /from global modifiers/i.test(line)) continue;
     const tagged = consumeTag(line);
-    const mod = lineToMod(tagged.line, tagged.tag ?? kind);
+    const mod = lineToMod(tagged.line, tagged.tag ?? kind, tier);
     if (mod) mods.push(mod);
   }
   return mods;
@@ -194,11 +206,11 @@ function consumeTag(line: string): { line: string; tag?: ModKind } {
   };
 }
 
-function lineToMod(line: string, kind: ModKind): ParsedMod | null {
+function lineToMod(line: string, kind: ModKind, tier: number | undefined): ParsedMod | null {
   if (/unscalable value/i.test(line)) return null;
   const parsed = modPattern(line);
   if (!parsed || parsed.values.length === 0) return null;
-  return { ...parsed, kind };
+  return { ...parsed, kind, tier };
 }
 
 /** Trade stat text uses `#` and keeps a trailing `%`. `+35%` becomes `#%`. */

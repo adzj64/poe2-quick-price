@@ -13,3 +13,8 @@ here so the parser tests run against real item text.
 
 Both upstream projects are MIT. This repository is also MIT. The words on the
 items are game text, not either project's code.
+
+`gloves-gloom-fist.txt` is the owner's rare Engraved Bracers, written in that
+same advanced-copy layout. The rolls and tiers are the ones Exiled Exchange 2
+showed for the item (attack speed T1, fire damage to attacks T2, physical
+damage to attacks T3, mana T3, fire res T3, cold res T4, 197 evasion, ilvl 77).

@@ -26,10 +26,19 @@ export function buildTradeQuery(
   const chosen = plan.modCount > 0 && plan.ratio > 0 ? selected.slice(0, plan.modCount) : [];
   const mods: QueryMod[] = [];
   const filters = [];
+  const equipment: Record<string, unknown> = {};
   for (const mod of chosen) {
-    const min = scaledMin(mod.values[0] ?? 0, plan.ratio);
+    const min = scaledMin(mod.values[mod.pattern.startsWith("equipment.") ? 0 : 0] ?? 0, plan.ratio);
     if (min <= 0) continue;
-    const stat = matchStat(mod.pattern, mod.kind, item.category, catalog);
+    if (mod.pattern === "equipment.ev" || mod.pattern === "equipment.ar" || mod.pattern === "equipment.es") {
+      const id = mod.pattern.split(".")[1];
+      equipment[id] = { min };
+      mods.push({ text: mod.text, pattern: mod.pattern, statId: id, min, kind: mod.kind });
+      continue;
+    }
+    const stat = mod.statId
+      ? catalog.find((entry) => entry.id === mod.statId) ?? { id: mod.statId, text: mod.pattern, group: mod.statGroup ?? "explicit" }
+      : matchStat(mod.pattern, mod.kind, item.category, catalog);
     mods.push({ text: mod.text, pattern: mod.pattern, statId: stat?.id, min, kind: mod.kind });
     if (stat) filters.push({ id: stat.id, value: { min }, disabled: false });
   }
@@ -50,7 +59,7 @@ export function buildTradeQuery(
   if (item.itemLevel && plan.ilvlDelta < 50) {
     typeFilters.ilvl = { min: Math.max(1, item.itemLevel - plan.ilvlDelta) };
   }
-  if (plan.useQuality && item.quality !== undefined && item.quality >= 10) {
+  if (plan.useQuality && item.category === "weapon" && item.quality !== undefined && item.quality >= 16) {
     typeFilters.quality = { min: scaledMin(item.quality, 0.85) };
   }
 
@@ -58,7 +67,6 @@ export function buildTradeQuery(
   if (plan.useCorruption) misc.corrupted = { option: item.corrupted ? "true" : "false" };
   if (item.gemLevel) misc.gem_level = { min: item.gemLevel };
 
-  const equipment: Record<string, unknown> = {};
   if (plan.useSockets && item.sockets >= 2) equipment.rune_sockets = { min: item.sockets };
 
   const mapFilters: Record<string, unknown> = {};

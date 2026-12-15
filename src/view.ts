@@ -28,10 +28,10 @@ export function renderOverlay(model: OverlayModel, league: string): string {
 
 function idleBody(): string {
   return `<div class="item">
-      <div class="name">Hover an item, press Ctrl+C</div>
-      <div class="meta">Then press Ctrl+D. The game copies the item. This app only reads the clipboard.</div>
+      <div class="name">Hover an item, press Ctrl+D</div>
+      <div class="meta">While the game is focused, that sends one advanced copy and prices it. The window opens in the centre of the game's monitor.</div>
     </div>
-    <p class="status">No memory reading, no keystrokes sent to the game.</p>`;
+    <p class="status">No memory reading. One copy keystroke per press, and only while Path of Exile is focused.</p>`;
 }
 
 function errorBody(message: string, item?: ParsedItem): string {

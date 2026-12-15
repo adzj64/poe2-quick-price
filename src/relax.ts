@@ -1,5 +1,9 @@
-import type { ParsedMod } from "./types";
 import { MAX_SEARCHES } from "./types";
+
+export interface RankedForRelax {
+  anchor?: boolean;
+  text?: string;
+}
 
 export interface RelaxPlan {
   /** How many of the ranked mods to keep. 0 drops every mod. */
@@ -17,29 +21,51 @@ export interface RelaxPlan {
  * Tight search first, then drop the least valuable mod, lower the floors,
  * and widen item level. Capped so one hotkey cannot fan out into a scrape.
  */
-const STEPS: RelaxPlan[] = [
-  { modCount: 4, ratio: 0.87, ilvlDelta: 2, useQuality: true, useSockets: true, useCorruption: true },
-  { modCount: 4, ratio: 0.75, ilvlDelta: 5, useQuality: true, useSockets: true, useCorruption: true },
-  { modCount: 3, ratio: 0.75, ilvlDelta: 5, useQuality: true, useSockets: true, useCorruption: true },
-  { modCount: 2, ratio: 0.6, ilvlDelta: 10, useQuality: false, useSockets: true, useCorruption: true },
-  { modCount: 1, ratio: 0.6, ilvlDelta: 15, useQuality: false, useSockets: false, useCorruption: false },
-  { modCount: 0, ratio: 0, ilvlDelta: 99, useQuality: false, useSockets: false, useCorruption: false },
-];
-
-export function buildRelaxPlans(selected: ParsedMod[]): RelaxPlan[] {
-  const available = selected.length;
-  const plans = STEPS.map((step) => ({
-    ...step,
-    modCount: step.modCount === 0 ? 0 : Math.min(step.modCount, available),
-  }));
+/**
+ * Lower minimums first, then drop the lowest-ranked filler.
+ * Anchor mods (attack speed, a real flat-damage roll, a big resist total, life)
+ * stay in every plan. An empty plan is only for an item with no mods.
+ */
+export function buildRelaxPlans(selected: RankedForRelax[]): RelaxPlan[] {
+  const count = selected.length;
+  const anchors = selected.filter((mod) => mod.anchor).length;
+  const minKeep = count === 0 ? 0 : Math.max(anchors, 1);
+  const drafts: RelaxPlan[] = [];
+  if (count === 0) {
+    drafts.push(plan(0, 0, 99, false, false));
+  } else {
+    drafts.push(plan(count, 0.9, 5, true, true));
+    drafts.push(plan(count, 0.8, 8, true, false));
+    for (let keep = count - 1; keep >= minKeep; keep -= 1) {
+      drafts.push(plan(keep, 0.8, 8, true, false));
+    }
+    drafts.push(plan(minKeep, 0.7, 12, true, false));
+  }
   const unique: RelaxPlan[] = [];
-  for (const plan of plans) {
+  for (const step of drafts) {
     const previous = unique[unique.length - 1];
-    if (previous && samePlan(previous, plan)) continue;
-    unique.push(plan);
+    if (previous && samePlan(previous, step)) continue;
+    unique.push(step);
     if (unique.length >= MAX_SEARCHES) break;
   }
   return unique;
+}
+
+function plan(
+  modCount: number,
+  ratio: number,
+  ilvlDelta: number,
+  useCorruption: boolean,
+  useSockets: boolean,
+): RelaxPlan {
+  return {
+    modCount,
+    ratio,
+    ilvlDelta,
+    useQuality: ratio >= 0.9,
+    useSockets,
+    useCorruption,
+  };
 }
 
 function samePlan(a: RelaxPlan, b: RelaxPlan): boolean {
@@ -60,10 +86,10 @@ export function firstSufficient(counts: number[], minimum: number): number {
   return found === -1 ? counts.length - 1 : found;
 }
 
-/** Integer rolls floor. The first number of a range mod is the filter. */
+/** About 90% of the roll, rounded. Never above the roll itself. */
 export function scaledMin(value: number, ratio: number): number {
   if (!Number.isFinite(value) || value <= 0 || ratio <= 0) return 0;
   const scaled = value * ratio;
-  if (Number.isInteger(value)) return Math.max(1, Math.floor(scaled));
-  return Math.max(0.01, Math.floor(scaled * 100) / 100);
+  const rounded = Number.isInteger(value) ? Math.round(scaled) : Math.round(scaled * 100) / 100;
+  return Math.max(1, Math.min(rounded, value));
 }

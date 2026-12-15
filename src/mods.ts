@@ -1,87 +1,175 @@
 import type { Category, ParsedItem, ParsedMod } from "./types";
 
-const MIN_SCORE = 40;
-const MAX_KEPT = 6;
+const MIN_SCORE = 50;
+/** Kept even when the search has to loosen. Resist-only leftovers are not this. */
+const ANCHOR_SCORE = 80;
+
+export interface RankedMod extends ParsedMod {
+  score: number;
+  anchor: boolean;
+}
+
+export type ScoreItem = {
+  itemClass: string;
+  category: Category;
+  mods: ParsedMod[];
+  evasion?: number;
+  armour?: number;
+  energyShield?: number;
+};
 
 /**
- * Rank the mods that actually move the price for this item class.
- * The first entries are the ones a search should require. Low-value lines
- * (light radius, stun threshold, accuracy) stay out.
+ * Rank mods by what the slot pays for, then by tier (T1 above T5).
+ * Two or more elemental resists become one total-resistance pseudo.
+ * The best added-damage line is kept; a much smaller second line is not.
  */
-export function selectMods(item: Pick<ParsedItem, "itemClass" | "category" | "mods">): ParsedMod[] {
-  const ranked = item.mods
-    .map((mod) => ({ mod, score: scoreMod(item, mod) }))
-    .filter((entry) => entry.score >= MIN_SCORE)
-    .sort((a, b) => b.score - a.score || (b.mod.values[0] ?? 0) - (a.mod.values[0] ?? 0));
-  return ranked.slice(0, MAX_KEPT).map((entry) => entry.mod);
+export function selectMods(item: ScoreItem): RankedMod[] {
+  const prepared = withPseudos(item.mods);
+  let ranked = prepared
+    .map((mod) => scoreOne(item, mod))
+    .filter((mod) => mod.score >= MIN_SCORE);
+  ranked = demoteWeakerDamage(ranked);
+  ranked.push(...defenceMods(item));
+  ranked.sort((a, b) => b.score - a.score || (b.values[0] ?? 0) - (a.values[0] ?? 0));
+  return ranked.slice(0, 6);
 }
 
-export function scoreMod(
-  item: Pick<ParsedItem, "itemClass" | "category">,
-  mod: ParsedMod,
-): number {
+export function scoreMod(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMod): number {
+  return scoreOne(item, mod).score;
+}
+
+function scoreOne(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMod): RankedMod {
   const pattern = mod.pattern.toLowerCase();
   const has = (word: string) => pattern.includes(word);
+  const slot = slotOf(item.itemClass);
   let score = 0;
 
-  if (has("maximum life") && !has("minion")) score = Math.max(score, 92);
-  if (has("to all elemental resistances")) score = Math.max(score, 88);
-  if (has("to fire resistance") || has("to cold resistance") || has("to lightning resistance")) {
-    score = Math.max(score, 78);
+  if (has("total elemental resistance")) score = Math.max(score, totalResScore(mod.values[0] ?? 0));
+  else if (has("to fire resistance") || has("to cold resistance") || has("to lightning resistance")) {
+    score = Math.max(score, 62);
   }
-  if (has("to chaos resistance")) score = Math.max(score, 74);
+  if (has("to chaos resistance")) score = Math.max(score, 70);
+  if (has("to all elemental resistances")) score = Math.max(score, 84);
+  if (has("maximum life") && !has("minion")) score = Math.max(score, slot === "body" || slot === "jewellery" ? 96 : 88);
   if (has("to spirit") || has("increased spirit")) score = Math.max(score, 84);
-  if (has("level of all")) score = Math.max(score, 96);
-  if (has("movement speed") && item.itemClass.toLowerCase().includes("boot")) score = Math.max(score, 100);
-  else if (has("movement speed")) score = Math.max(score, 28);
+  if (has("level of all")) score = Math.max(score, 98);
+  if (has("maximum mana")) score = Math.max(score, 32);
 
-  score = Math.max(score, scoreForCategory(item.category, has));
+  if (has("movement speed") && slot === "boots") score = Math.max(score, 100);
+  else if (has("movement speed")) score = Math.max(score, 24);
 
-  if (has("light radius")) score = 0;
-  if (has("players ")) score = 0;
-  if (mod.kind === "rune") score = Math.round(score * 0.65);
-  if (mod.kind === "enchant") score = Math.round(score * 0.5);
-  if (has("minion")) score = Math.min(score, 35);
+  if (has("attack speed")) {
+    const weight = slot === "gloves" || slot === "weapon" || slot === "quiver" ? 100 : slot === "jewellery" ? 78 : 40;
+    score = Math.max(score, weight);
+  }
+  if (has("adds # to #") && (has("attack") || slot === "weapon" || slot === "gloves" || slot === "quiver")) {
+    score = Math.max(score, addedDamageScore(mod, slot));
+  }
+  if (has("critical hit chance") && (slot === "weapon" || slot === "jewellery" || slot === "quiver")) {
+    score = Math.max(score, 84);
+  }
+  if (has("spell damage") && (slot === "weapon" || slot === "jewellery" || slot === "focus")) score = Math.max(score, 86);
+
+  if (slot === "body" || slot === "helmet" || slot === "boots" || slot === "shield") {
+    if (has("energy shield") || has("evasion") || has("increased armour") || has("to armour")) score = Math.max(score, 64);
+  }
+
+  if (has("light radius") || has("stun threshold") || has("accuracy") || has("players ")) score = Math.min(score, 15);
+  if (mod.kind === "rune" || mod.kind === "enchant") score = Math.round(score * 0.55);
+  score = Math.round(score * tierFactor(mod.tier));
+  return { ...mod, score, anchor: score >= ANCHOR_SCORE };
+}
+
+function slotOf(itemClass: string): string {
+  const name = itemClass.toLowerCase();
+  if (name.includes("glove")) return "gloves";
+  if (name.includes("boot")) return "boots";
+  if (name.includes("helmet")) return "helmet";
+  if (name.includes("body")) return "body";
+  if (name.includes("shield") || name.includes("buckler") || name.includes("foc")) return "shield";
+  if (name.includes("quiver")) return "quiver";
+  if (name.includes("ring") || name.includes("amulet") || name.includes("belt")) return "jewellery";
+  if (/bow|crossbow|mace|axe|sword|spear|quarterstaff|staff|wand|sceptre|dagger|flail|claw/.test(name)) return "weapon";
+  return "other";
+}
+
+function tierFactor(tier: number | undefined): number {
+  if (tier === undefined) return 1;
+  if (tier <= 1) return 1.2;
+  if (tier === 2) return 1.1;
+  if (tier === 3) return 1;
+  if (tier === 4) return 0.82;
+  return 0.68;
+}
+
+function totalResScore(total: number): number {
+  if (total >= 80) return 90;
+  if (total >= 55) return 84;
+  if (total >= 35) return 72;
+  return 58;
+}
+
+function addedDamageScore(mod: ParsedMod, slot: string): number {
+  const average = mod.values.reduce((sum, value) => sum + value, 0) / Math.max(1, mod.values.length);
+  let score = average >= 24 ? 96 : average >= 16 ? 86 : average >= 10 ? 68 : 42;
+  if (slot !== "gloves" && slot !== "weapon" && slot !== "quiver") score -= 20;
   return score;
 }
 
-function scoreForCategory(category: Category, has: (word: string) => boolean): number {
-  let score = 0;
-  if (category === "weapon") {
-    if (has("physical damage")) score = Math.max(score, 90);
-    if (has("fire damage") || has("cold damage") || has("lightning damage") || has("elemental damage")) {
-      score = Math.max(score, 86);
-    }
-    if (has("attack speed")) score = Math.max(score, 90);
-    if (has("critical hit chance")) score = Math.max(score, 84);
-    if (has("critical damage")) score = Math.max(score, 48);
-    if (has("accuracy")) score = Math.max(score, 22);
-    if (has("spell damage")) score = Math.max(score, 80);
-    if (has("life per enemy") || has("mana per enemy")) score = Math.max(score, 24);
-  }
-  if (category === "armour") {
-    if (has("energy shield")) score = Math.max(score, 70);
-    if (has(" armour") || has("# armour") || patternHasDefence(has)) score = Math.max(score, 58);
-    if (has("to strength") || has("to dexterity") || has("to intelligence")) score = Math.max(score, 50);
-    if (has("stun threshold")) score = Math.max(score, 18);
-    if (has("bleeding")) score = Math.max(score, 16);
-  }
-  if (category === "jewellery" || category === "jewel") {
-    if (has("maximum life")) score = Math.max(score, 94);
-    if (has("resistance")) score = Math.max(score, 80);
-    if (has("spell damage") || has("physical damage") || has("elemental damage")) score = Math.max(score, 72);
-    if (has("to strength") || has("to dexterity") || has("to intelligence")) score = Math.max(score, 64);
-    if (has("rarity of items")) score = Math.max(score, 55);
-    if (has("maximum mana")) score = Math.max(score, 40);
-  }
-  if (category === "waystone") {
-    if (has("rarity of items")) score = Math.max(score, 80);
-    if (has("monster packs") || has("pack size")) score = Math.max(score, 86);
-    if (has("quantity")) score = Math.max(score, 70);
-  }
-  return score;
+/** A second, much smaller added-damage line is filler next to a real one. */
+function demoteWeakerDamage(mods: RankedMod[]): RankedMod[] {
+  const attacks = mods.filter((mod) => /adds # to #/i.test(mod.pattern) && /damage/i.test(mod.pattern));
+  if (attacks.length < 2) return mods;
+  const best = Math.max(...attacks.map((mod) => mod.score));
+  return mods
+    .map((mod) => {
+      if (!attacks.includes(mod) || mod.score >= best * 0.85) return mod;
+      return { ...mod, score: 30, anchor: false };
+    })
+    .filter((mod) => mod.score >= MIN_SCORE);
 }
 
-function patternHasDefence(has: (word: string) => boolean): boolean {
-  return has("increased armour") || has("to armour") || has("evasion");
+function withPseudos(mods: ParsedMod[]): ParsedMod[] {
+  const elemental = mods.filter(isElementalResist);
+  if (elemental.length < 2) return mods;
+  const total = elemental.reduce((sum, mod) => sum + (mod.values[0] ?? 0), 0);
+  const pseudo: ParsedMod = {
+    text: `${total}% total Elemental Resistance`,
+    pattern: "+#% total Elemental Resistance",
+    values: [total],
+    kind: "explicit",
+    tier: Math.min(...elemental.map((mod) => mod.tier ?? 3)),
+    statGroup: "pseudo",
+    statId: "pseudo.pseudo_total_elemental_resistance",
+  };
+  const drop = new Set(elemental);
+  return [...mods.filter((mod) => !drop.has(mod)), pseudo];
+}
+
+function isElementalResist(mod: ParsedMod): boolean {
+  const pattern = mod.pattern.toLowerCase();
+  return (
+    /#% to (fire|cold|lightning) resistance/.test(pattern) &&
+    !pattern.includes("maximum") &&
+    !pattern.includes("chaos")
+  );
+}
+
+function defenceMods(item: ScoreItem): RankedMod[] {
+  const out: RankedMod[] = [];
+  const add = (pattern: string, text: string, value: number | undefined) => {
+    if (!value || value < 80) return;
+    out.push({
+      text,
+      pattern,
+      values: [value],
+      kind: "explicit",
+      score: 58,
+      anchor: false,
+    });
+  };
+  add("equipment.ev", `${item.evasion} Evasion`, item.evasion);
+  add("equipment.ar", `${item.armour} Armour`, item.armour);
+  add("equipment.es", `${item.energyShield} Energy Shield`, item.energyShield);
+  return out.slice(0, 1);
 }

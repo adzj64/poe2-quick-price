@@ -27,6 +27,14 @@ export interface ParsedMod {
   /** Rolled numbers, in order. The first is what the trade filter uses. */
   values: number[];
   kind: ModKind;
+  /** Advanced-copy tier, 1 being the best. Absent on a plain Ctrl+C line. */
+  tier?: number;
+  /** Trade stat group when it is not the mod kind, such as `pseudo`. */
+  statGroup?: string;
+  /** Set when this line is already a known trade stat. */
+  statId?: string;
+  /** High-tier slot mods that a relaxed search is not allowed to drop. */
+  anchor?: boolean;
 }
 
 export interface ParsedItem {
@@ -42,6 +50,10 @@ export interface ParsedItem {
   stackMax?: number;
   gemLevel?: number;
   waystoneTier?: number;
+  /** Property-line defence, used as an equipment filter when the roll is high. */
+  armour?: number;
+  evasion?: number;
+  energyShield?: number;
   corrupted: boolean;
   fractured: boolean;
   unidentified: boolean;
@@ -74,8 +86,8 @@ export interface HttpClient {
 
 export const USER_AGENT = "QuickPrice/0.1 (contact: github.com/adzj64)";
 
-/** Enough comparable listings to quote a price. */
-export const MIN_LISTINGS = 5;
+/** Enough comparable listings to call the match high confidence. */
+export const MIN_LISTINGS = 4;
 
 /** Search attempts, including the relaxed ones. One fetch follows the last search. */
 export const MAX_SEARCHES = 6;

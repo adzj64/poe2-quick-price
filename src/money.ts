@@ -45,6 +45,18 @@ export function trimNumber(value: number): string {
   return String(Math.round(value * 100) / 100);
 }
 
+/**
+ * Cheapest listing that is still in the same band as the median.
+ * A 1-exalted outlier under a handful of divine listings is not the price.
+ */
+export function comparableFloor(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 0) return 0;
+  const mid = median(sorted);
+  const sane = sorted.filter((value) => value >= mid * 0.4);
+  return sane[0] ?? sorted[0];
+}
+
 /** Slightly under the anchor so the item sells. Never rounds back up to it. */
 export function undercutExalted(exalted: number): number {
   if (exalted <= 0) return 0;

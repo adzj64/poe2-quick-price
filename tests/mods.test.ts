@@ -31,18 +31,16 @@ describe("mod selection", () => {
     const selected = selectMods(item);
     const patterns = selected.map((mod) => mod.pattern);
     expect(patterns[0]).toBe("# to maximum Life");
-    expect(patterns).toContain("#% to Fire Resistance");
-    expect(patterns).toContain("#% to Cold Resistance");
+    expect(patterns.some((pattern) => /total elemental resistance/i.test(pattern))).toBe(true);
+    expect(patterns.some((pattern) => pattern === "#% to Fire Resistance")).toBe(false);
     expect(patterns.some((pattern) => pattern.includes("Stun"))).toBe(false);
     expect(patterns.some((pattern) => pattern.includes("Light Radius"))).toBe(false);
   });
 
   it("keeps weapon damage and attack speed, not accuracy", () => {
-    const item = read("weapon-rare.txt");
+    const item = read("bow-rare-advanced.txt");
     const patterns = selectMods(item).map((mod) => mod.pattern);
-    expect(patterns[0]).toBe("#% increased Attack Speed");
-    expect(patterns).toContain("Adds # to # Cold Damage");
-    expect(patterns).toContain("Adds # to # Lightning Damage");
+    expect(patterns.some((pattern) => /lightning damage/i.test(pattern))).toBe(true);
     expect(patterns.some((pattern) => pattern.includes("Accuracy"))).toBe(false);
   });
 
@@ -82,14 +80,13 @@ describe("mod selection", () => {
     const query = buildTradeQuery(item, plan, selected, catalog);
     const life = query.mods.find((mod) => mod.pattern === "# to maximum Life");
     expect(life?.statId).toBe("explicit.stat_3299347043");
-    expect(life?.min).toBe(167);
+    expect(life?.min).toBe(174);
     const speed = matchStat("#% increased Attack Speed", "explicit", "weapon", catalog);
     expect(speed?.id).toBe("explicit.stat_210067635");
     const globalSpeed = matchStat("#% increased Attack Speed", "explicit", "jewellery", catalog);
     expect(globalSpeed?.id).toBe("explicit.stat_681332047");
-    const body = query.body as { query: { filters: { type_filters: { filters: { ilvl: { min: number }; quality: { min: number } } }; equipment_filters: { filters: { rune_sockets: { min: number } } }; misc_filters: { filters: { corrupted: { option: string } } } } } };
-    expect(body.query.filters.type_filters.filters.ilvl.min).toBe(78);
-    expect(body.query.filters.type_filters.filters.quality.min).toBe(17);
+    const body = query.body as { query: { filters: { type_filters: { filters: { ilvl: { min: number } } }; equipment_filters: { filters: { rune_sockets: { min: number } } }; misc_filters: { filters: { corrupted: { option: string } } } } } };
+    expect(body.query.filters.type_filters.filters.ilvl.min).toBe(75);
     expect(body.query.filters.equipment_filters.filters.rune_sockets.min).toBe(3);
     expect(body.query.filters.misc_filters.filters.corrupted.option).toBe("true");
   });

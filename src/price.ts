@@ -1,7 +1,7 @@
 import { parseTradeLeagues, parseNinjaLeagues, pickSoftcoreLeague, type League } from "./leagues";
 import { loadRates, lookupStackable } from "./ninja";
 import { tradeHeaders } from "./http";
-import { median, moneyFromExalted, undercutExalted, type Money, type Rates } from "./money";
+import { comparableFloor, median, moneyFromExalted, undercutExalted, type Money, type Rates } from "./money";
 import { selectMods } from "./mods";
 import { parseItem } from "./parser";
 import { RateLimiter } from "./rateLimit";
@@ -144,17 +144,22 @@ export async function priceCheck(
       };
     }
     const values = found.listings.map((listing) => listing.exalted);
-    const low = values[0];
-    const high = values[values.length - 1];
+    const floor = comparableFloor(values);
+    const high = values[values.length - 1] ?? floor;
     const mid = median(values);
     const steps = found.plansTried;
+    const widened = steps > 1 ? `Widened the search ${steps - 1} time${steps - 1 === 1 ? "" : "s"}, keeping the best mods.` : "";
+    const lowConfidence =
+      found.confidence === "low"
+        ? `Low confidence: ${found.listings.length} comparable listing${found.listings.length === 1 ? "" : "s"}. List price is the cheapest of those.`
+        : "";
     return {
       ok: true,
       item,
       league: chosen,
       source: "trade",
-      listAt: moneyFromExalted(undercutExalted(low), rates),
-      low: moneyFromExalted(low, rates),
+      listAt: moneyFromExalted(undercutExalted(floor), rates),
+      low: moneyFromExalted(floor, rates),
       median: moneyFromExalted(mid, rates),
       high: moneyFromExalted(high, rates),
       mods: found.mods,
@@ -162,7 +167,7 @@ export async function priceCheck(
       total: found.total,
       relaxedSteps: Math.max(0, steps - 1),
       tradeUrl: found.url,
-      note: steps > 1 ? `Widened the search ${steps - 1} time${steps - 1 === 1 ? "" : "s"} to get enough listings.` : undefined,
+      note: [widened, lowConfidence].filter(Boolean).join(" ") || undefined,
     };
   } catch (error) {
     const mods = selected.map((mod) => ({

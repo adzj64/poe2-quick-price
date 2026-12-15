@@ -46,7 +46,28 @@ try {
   $graphics.Dispose()
   $bmp.Dispose()
   Copy-Item $log "$PWD\docs\windows-smoke-app.log" -Force
+  if ($text -notmatch "centered on monitor (-?\d+),(-?\d+)") { throw "overlay was not centered" }
+  $cx = [int]$Matches[1]
+  $cy = [int]$Matches[2]
+  $work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $midX = [int](($work.Left + $work.Right) / 2)
+  $midY = [int](($work.Top + $work.Bottom) / 2)
+  Write-Host "center $cx,$cy work-area-center $midX,$midY"
+  if ([math]::Abs($cx - $midX) -gt 8 -or [math]::Abs($cy - $midY) -gt 8) {
+    throw "overlay center $cx,$cy is not the work-area center $midX,$midY"
+  }
   Write-Host "smoke ok"
+  $tradeStatus = "not-run"
+  try {
+    $response = Invoke-WebRequest -Uri "https://www.pathofexile.com/api/trade2/search/poe2/Standard" -Method POST -Headers @{ "User-Agent" = "QuickPrice/0.1 (contact: github.com/adzj64)"; "X-Requested-With" = "XMLHttpRequest"; "Accept" = "application/json" } -ContentType "application/json" -Body '{"query":{"status":{"option":"available"},"type":"Engraved Bracers","stats":[{"type":"and","filters":[]}]},"sort":{"price":"asc"}}' -UseBasicParsing
+    $tradeStatus = [string]$response.StatusCode
+  } catch {
+    $code = $_.Exception.Response.StatusCode.value__
+    if (-not $code) { $code = "error" }
+    $tradeStatus = [string]$code
+  }
+  Set-Content -Path "$PWD\docs\windows-trade-status.txt" -Value "trade search $tradeStatus"
+  Write-Host "trade search $tradeStatus"
 }
 finally {
   if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }

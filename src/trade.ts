@@ -62,6 +62,8 @@ export interface TradeSearch {
   plansTried: number;
   mods: QueryMod[];
   listings: ListingPrice[];
+  /** High means at least MIN_LISTINGS while every anchor mod was still required. */
+  confidence: "high" | "low";
 }
 
 interface SearchResponse {
@@ -96,41 +98,40 @@ export async function searchItem(options: {
   catalog: StatEntry[];
 }): Promise<TradeSearch> {
   const plans = buildRelaxPlans(options.selected);
-  let last: { plan: RelaxPlan; index: number; mods: QueryMod[]; payload: SearchResponse } | null = null;
 
   for (let index = 0; index < plans.length; index++) {
     const plan = plans[index];
     const built = buildTradeQuery(options.item, plan, options.selected, options.catalog);
     const body = JSON.stringify(built.body);
     const payload = await postSearch(options.league, body, options.http, options.limiter);
-    last = { plan, index, mods: built.mods, payload };
     const total = payload.total ?? payload.result?.length ?? 0;
-    if (total >= MIN_LISTINGS || index === plans.length - 1) {
-      const listings = await fetchPrices(payload, options);
-      return {
-        queryId: payload.id ?? "",
-        total,
-        url: tradeUrl(options.league, payload.id),
-        planIndex: index,
-        plansTried: index + 1,
-        mods: built.mods,
-        listings,
-      };
+    // The first query that finds anything is the one we price. A later, looser
+    // query can have hundreds of cheap leftovers; those must not replace a
+    // handful of listings that still required the valuable mods.
+    if (total > 0) {
+      const confidence = total >= MIN_LISTINGS ? "high" : "low";
+      return await finishSearch({ index, mods: built.mods, payload, total }, options, confidence);
     }
   }
-  if (last) {
-    const listings = await fetchPrices(last.payload, options);
-    return {
-      queryId: last.payload.id ?? "",
-      total: last.payload.total ?? 0,
-      url: tradeUrl(options.league, last.payload.id),
-      planIndex: last.index,
-      plansTried: last.index + 1,
-      mods: last.mods,
-      listings,
-    };
-  }
-  throw new TradeError("Trade search produced no response", 0, "");
+  throw new TradeError("No comparable listings.", 0, "");
+}
+
+async function finishSearch(
+  step: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number },
+  options: { http: HttpClient; limiter: RateLimiter; rates: Rates; league: string },
+  confidence: "high" | "low",
+): Promise<TradeSearch> {
+  const listings = await fetchPrices(step.payload, options);
+  return {
+    queryId: step.payload.id ?? "",
+    total: step.total,
+    url: tradeUrl(options.league, step.payload.id),
+    planIndex: step.index,
+    plansTried: step.index + 1,
+    mods: step.mods,
+    listings,
+    confidence,
+  };
 }
 
 async function postSearch(league: string, body: string, http: HttpClient, limiter: RateLimiter): Promise<SearchResponse> {

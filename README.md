@@ -2,15 +2,17 @@
 
 A small always-on-top price check for Path of Exile 2 on Windows.
 
-Copy an item in game with **Ctrl+C** (the game writes the item text to the clipboard). Press **Ctrl+D**. A window opens next to the cursor and shows a price. The app also sits in the system tray: right-click the icon and choose **Price clipboard** if the hotkey does not fire. **Show** opens the window. If Ctrl+D cannot be registered, the window opens on its own and says so.
+Hover an item and press **Ctrl+D**. While Path of Exile is the focused window, that one keypress sends a single Ctrl+Alt+C (the game's advanced copy, with mod tiers) and then reads the clipboard. The previous clipboard text is put back. Nothing else is sent: no clicks, no second key, no memory reads. If the game is not focused, Ctrl+D only reads the clipboard. The tray menu **Price clipboard** does the same, with no keystroke. The overlay opens in the centre of the monitor the game is on.
+
+The app sits in the system tray. **Show** opens the window. If Ctrl+D cannot be registered, the window opens on its own and says so.
 
 Startup, hotkey registration, each price request, the first clipboard line, and the parse result are appended to `%LOCALAPPDATA%\quick-price\app.log`.
 
 ## What it does
 
-For a rare, unique, or other gear piece it reads the mods and picks the ones that move the price for that item class: life, resistances, spirit, energy shield, movement speed on boots, added damage, attack speed, critical chance, and skill levels. It sets each minimum at about 87% of the roll (inside the 85–90% band). Item level, quality, rune sockets, and corruption are included when they matter.
+For a rare, unique, or other gear piece it reads the mods and weights them by tier and by what that slot pays for. On gloves that is attack speed, then flat added damage to attacks, then resistances and life, energy shield, or evasion. Two or more elemental resists are searched as one total elemental resistance, not as separate lines. A high-tier mod is an anchor: later searches may lower its minimum or drop a filler mod, and they do not drop the anchor. The first search uses about 90% of each roll.
 
-It searches the public PoE 2 trade API (`POST /api/trade2/search/poe2/{league}`, then `GET /api/trade2/fetch`). No login and no POESESSID. If fewer than five listings come back, it relaxes on its own, in at most six searches: lower the floors, drop the least useful mod, widen item level, then drop quality, sockets, and corruption. The big number is a **list at** price a little under the cheapest priced result, so it sells. Low, median, and high are the priced listings that came back, shown in exalted or divine using the current rate. The mods that were searched are listed. **Open trade** opens that exact search.
+It searches the public PoE 2 trade API (`POST /api/trade2/search/poe2/{league}`, then `GET /api/trade2/fetch`). No login and no POESESSID. If a search finds nothing, the next one is looser, at most six tries. The first search that finds any listings is the one that is priced, so a later search full of cheap leftovers cannot replace a few listings that still required the valuable mods. Four or more listings is a normal result. Fewer is shown with a low-confidence note, and the **list at** price is a little under the cheapest listing that sits with the rest of that set (a lone 1-exalted outlier under divine prices is ignored). Low, median, and high are those listings, in exalted or divine. The mods that were searched are listed. **Open trade** opens that exact search.
 
 Stackables (currency, runes, soul cores, uncut gems, omens, and lineage gems when poe.ninja lists them) use the [poe.ninja PoE 2 economy API](https://poe.ninja/docs/api). The league list defaults to the current softcore trade league from `https://web.poecdn.com/api/trade2/data/leagues`, and falls back to poe.ninja's league list. Nothing is hardcoded.
 
@@ -27,8 +29,7 @@ Requests send `User-Agent: QuickPrice/0.1 (contact: github.com/adzj64)` and `X-R
 
 This is a read-only tool, in the same spirit as Exiled Exchange 2.
 
-- It does not read game memory.
-- It does not inject input, send keystrokes, or click inside the game. You press Ctrl+C yourself.
+- It does not read game memory, click, or send any input except one copy keystroke (Ctrl+Alt+C) per Ctrl+D press, and only while the game window is focused.
 - It does not automate trades, whispers, or listings.
 - It does not ask you to log in.
 
@@ -74,7 +75,7 @@ Electron is not used. Tauri is enough: the window, the global hotkey, and the cl
 npm test
 ```
 
-Item text lives in `fixtures/items/`. It is real clipboard text from MIT-licensed PoE 2 tools (see `fixtures/ATTRIBUTION.md`), covering currency, a skill gem, a rune, a soul core, waystones, normal and rare armour, a magic weapon, rare weapons, rare jewellery, uniques, corrupted items, and items with quality and sockets. Further tests cover mod choice, the relaxation steps, and the rate limiter.
+Item text lives in `fixtures/items/`. It is real clipboard text from MIT-licensed PoE 2 tools (see `fixtures/ATTRIBUTION.md`), covering currency, a skill gem, a rune, a soul core, waystones, normal and rare armour, a magic weapon, rare weapons, rare jewellery, uniques, corrupted items, and items with quality and sockets. `gloves-gloom-fist.txt` is the owner's rare Engraved Bracers in the same advanced-copy layout. Further tests cover mod choice, the relaxation steps, that gloves case (the searched mods, and a 7/12/12/15 divine set listing inside 5–10 divine), and the rate limiter.
 
 `npm run live` hits the live league list, poe.ninja, and the trade search endpoint and writes `docs/live-output.txt`.
 
@@ -85,4 +86,4 @@ Item text lives in `fixtures/items/`. It is real clipboard text from MIT-license
 - One socket is ignored. Two or more become a minimum, then the relax steps can drop that filter.
 - Mod text is matched to the official stat list. A mod the list does not phrase the same way is shown as unmatched and is not sent.
 - The hotkey is Ctrl+D. It is not configurable yet.
-- Linux and macOS are not the target. The window code is Tauri, so they can build, but the cursor position is only read on Windows.
+- Linux and macOS are not the target. The window code is Tauri, so they can build, but the copy keystroke and the game-monitor placement are Windows-only.

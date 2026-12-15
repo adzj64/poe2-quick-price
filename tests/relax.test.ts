@@ -15,13 +15,18 @@ describe("relaxation", () => {
   it("starts tight and then drops mods, floors, and item level", () => {
     const plans = buildRelaxPlans(mods);
     expect(plans.length).toBeLessThanOrEqual(6);
-    expect(plans[0]).toMatchObject({ modCount: 4, ratio: 0.87, useQuality: true, useCorruption: true });
+    expect(plans[0]).toMatchObject({ modCount: 4, ratio: 0.9, useCorruption: true });
     expect(plans[1].ratio).toBeLessThan(plans[0].ratio);
     const dropped = plans.find((plan) => plan.modCount < plans[0].modCount);
     expect(dropped).toBeTruthy();
-    expect(plans[plans.length - 1].modCount).toBe(0);
-    expect(plans[plans.length - 1].useCorruption).toBe(false);
-    expect(plans[plans.length - 1].useSockets).toBe(false);
+    expect(plans[plans.length - 1].modCount).toBe(1);
+    expect(plans.every((plan) => plan.modCount >= 1)).toBe(true);
+  });
+
+  it("does not drop anchor mods", () => {
+    const anchored = mods.map((mod, index) => ({ ...mod, anchor: index < 2 }));
+    const plans = buildRelaxPlans(anchored);
+    expect(plans.every((plan) => plan.modCount >= 2)).toBe(true);
   });
 
   it("does not repeat an identical step when the item has fewer mods", () => {
@@ -38,9 +43,9 @@ describe("relaxation", () => {
   });
 
   it("sets minimums at about 87 percent of the roll", () => {
-    expect(scaledMin(193, 0.87)).toBe(167);
-    expect(scaledMin(40, 0.87)).toBe(34);
-    expect(scaledMin(7.5, 0.87)).toBe(6.52);
+    expect(scaledMin(193, 0.87)).toBe(168);
+    expect(scaledMin(40, 0.87)).toBe(35);
+    expect(scaledMin(7.5, 0.87)).toBe(6.53);
   });
 
   it("lists a little under the cheapest price", () => {

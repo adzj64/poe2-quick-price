@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::{create_dir_all, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 static TRADE_LOG: Mutex<()> = Mutex::new(());
 static APP_LOG: Mutex<()> = Mutex::new(());
 static HOTKEY_STATUS: Mutex<String> = Mutex::new(String::new());
+static COPY_BUSY: AtomicBool = AtomicBool::new(false);
 
 const HOTKEY: &str = "Ctrl+D";
 
@@ -211,37 +213,83 @@ fn set_hotkey_status(status: &str) {
     }
 }
 
-fn reveal(app: &tauri::AppHandle, near_cursor: bool) {
+fn reveal(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("overlay") else {
         append_app_log("show failed: overlay window missing");
         return;
     };
-    if near_cursor {
-        let (x, y) = cursor_position();
-        let _ = window.set_position(tauri::PhysicalPosition::new(x + 16, y + 16));
-    }
+    center_on_game_monitor(&window);
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
 }
 
 fn request_price(app: &tauri::AppHandle, source: &str) {
-    append_app_log(&format!("price requested via {source}"));
-    let text = match app.clipboard().read_text() {
-        Ok(text) => text,
-        Err(err) => {
-            append_app_log(&format!("clipboard read failed: {err}"));
-            reveal(app, source == "hotkey");
-            let _ = app.emit("price-request", "");
+    let _busy = if source == "hotkey" {
+        if COPY_BUSY.swap(true, Ordering::SeqCst) {
+            append_app_log("ignored repeat Ctrl+D while a copy is in progress");
             return;
         }
+        Some(CopyBusy)
+    } else {
+        None
+    };
+    append_app_log(&format!("price requested via {source}"));
+    let text = if source == "hotkey" {
+        copy_hovered_item(app)
+    } else {
+        app.clipboard().read_text().unwrap_or_default()
     };
     let first = text.lines().next().unwrap_or("").chars().take(120).collect::<String>();
     append_app_log(&format!("clipboard first-line: {first}"));
-    reveal(app, source == "hotkey");
+    reveal(app);
     if let Err(err) = app.emit("price-request", text) {
         append_app_log(&format!("emit price-request failed: {err}"));
     }
+}
+
+struct CopyBusy;
+
+impl Drop for CopyBusy {
+    fn drop(&mut self) {
+        COPY_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// One Ctrl+Alt+C while Path of Exile is focused, then the new clipboard text.
+/// The previous clipboard is put back. No second keystroke.
+fn copy_hovered_item(app: &tauri::AppHandle) -> String {
+    if !game_is_focused() {
+        append_app_log("game not focused; not sending a key");
+        return app.clipboard().read_text().unwrap_or_default();
+    }
+    let previous = app.clipboard().read_text().unwrap_or_default();
+    if !send_advanced_copy() {
+        append_app_log("advanced copy keystroke failed");
+        return previous;
+    }
+    let mut copied = String::new();
+    for _ in 0..12 {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        if let Ok(text) = app.clipboard().read_text() {
+            if text != previous && text.contains("Rarity:") {
+                copied = text;
+                break;
+            }
+        }
+    }
+    let _ = app.clipboard().write_text(&previous);
+    if copied.contains("Rarity:") {
+        let kind = if copied.contains("{ ") { "advanced" } else { "basic" };
+        append_app_log(&format!("copied {kind} item text"));
+        return copied;
+    }
+    if previous.contains("Rarity:") {
+        append_app_log("advanced copy missed; using clipboard item text");
+        return previous;
+    }
+    append_app_log("copy produced no item");
+    String::new()
 }
 
 fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -258,7 +306,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             "price" => request_price(app, "tray"),
             "show" => {
                 append_app_log("tray show");
-                reveal(app, false);
+                reveal(app);
             }
             "quit" => app.exit(0),
             _ => {}
@@ -283,7 +331,7 @@ fn install_hotkey(app: &tauri::AppHandle) {
             let message = format!("hotkey failed: {err}");
             set_hotkey_status(&message);
             append_app_log(&message);
-            reveal(app, false);
+            reveal(app);
             let _ = app.emit("hotkey-failed", message);
         }
     }
@@ -317,6 +365,186 @@ fn cursor_position() -> (i32, i32) {
     }
 }
 
+fn game_is_focused() -> bool {
+    #[cfg(windows)]
+    {
+        return windows::poe_focused();
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn send_advanced_copy() -> bool {
+    #[cfg(windows)]
+    {
+        return windows::send_ctrl_alt_c();
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn center_on_game_monitor(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        if let Some((x, y)) = windows::game_monitor_center() {
+            let size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(400, 560));
+            let left = x - size.width as i32 / 2;
+            let top = y - size.height as i32 / 2;
+            let _ = window.set_position(tauri::PhysicalPosition::new(left, top));
+            append_app_log(&format!("centered on monitor {x},{y}"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::mem::size_of;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
+    use windows_sys::Win32::Foundation::LPARAM;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetDesktopWindow, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    pub fn poe_focused() -> bool {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            !hwnd.is_null() && poe_window(hwnd)
+        }
+    }
+
+    fn process_name(hwnd: HWND) -> String {
+        unsafe {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 {
+                return String::new();
+            }
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return String::new();
+            }
+            let mut buffer = [0u16; 512];
+            let mut length = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length);
+            CloseHandle(handle);
+            if ok == 0 {
+                return String::new();
+            }
+            String::from_utf16_lossy(&buffer[..length as usize])
+        }
+    }
+
+    /// One chord: Ctrl+Alt+C. That is the game's advanced item copy.
+    pub fn send_ctrl_alt_c() -> bool {
+        unsafe {
+            let inputs = [
+                key_input(VK_CONTROL, 0),
+                key_input(VK_MENU, 0),
+                key_input(0x43u16, 0),
+                key_input(0x43u16, KEYEVENTF_KEYUP),
+                key_input(VK_MENU, KEYEVENTF_KEYUP),
+                key_input(VK_CONTROL, KEYEVENTF_KEYUP),
+            ];
+            let sent = SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32);
+            sent == inputs.len() as u32
+        }
+    }
+
+    fn key_input(vk: u16, flags: u32) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn find_poe_window() -> HWND {
+        unsafe {
+            let mut found: HWND = std::ptr::null_mut();
+            EnumWindows(Some(enum_poe), &mut found as *mut HWND as LPARAM);
+            found
+        }
+    }
+
+    unsafe extern "system" fn enum_poe(hwnd: HWND, lparam: LPARAM) -> i32 {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        if poe_window(hwnd) {
+            let found = &mut *(lparam as *mut HWND);
+            *found = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    fn poe_window(hwnd: HWND) -> bool {
+        unsafe {
+            if process_name(hwnd).to_lowercase().contains("pathofexile") {
+                return true;
+            }
+            let mut title = [0u16; 256];
+            let len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+            if len <= 0 {
+                return false;
+            }
+            String::from_utf16_lossy(&title[..len as usize])
+                .to_lowercase()
+                .contains("path of exile")
+        }
+    }
+
+    pub fn game_monitor_center() -> Option<(i32, i32)> {
+        unsafe {
+            let poe = find_poe_window();
+            let hwnd = if !poe.is_null() {
+                poe
+            } else {
+                let foreground = GetForegroundWindow();
+                if foreground.is_null() { GetDesktopWindow() } else { foreground }
+            };
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if monitor.is_null() {
+                return None;
+            }
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                rcMonitor: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                rcWork: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                dwFlags: 0,
+            };
+            if GetMonitorInfoW(monitor, &mut info) == 0 {
+                return None;
+            }
+            let work = info.rcWork;
+            Some(((work.left + work.right) / 2, (work.top + work.bottom) / 2))
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -337,7 +565,7 @@ pub fn run() {
             install_hotkey(app.handle());
             if std::env::var("QUICK_PRICE_SHOW").ok().as_deref() == Some("1") {
                 append_app_log("show requested by QUICK_PRICE_SHOW");
-                reveal(app.handle(), false);
+                reveal(app.handle());
             }
             Ok(())
         })
