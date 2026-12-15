@@ -72,7 +72,8 @@ jobs:
           $sigPath = "$($exe.FullName).sig"
           if (-not (Test-Path $sigPath)) { throw "updater signature not found" }
           $signature = (Get-Content $sigPath -Raw).Trim()
-          $file = [uri]::EscapeDataString($exe.Name)
+          # GitHub release assets turn spaces into dots, so the download name cannot keep the space.
+          $file = $exe.Name.Replace(' ', '.')
           $url = "https://github.com/adzj64/poe2-quick-price/releases/download/$tag/$file"
           $latest = [ordered]@{
             version = $version
