@@ -31,7 +31,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZGNzBCQzQ3RDQ4Q0UxREIKUldUYjRZelVSN3h3LzJHN1lYMm9lYXFOdTU0VWREd0lWQVJVTXgwSCtYMnBFZ3BKb3JLbkczK3MK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3RENERDQ3M0VBMjg4QjgKUldTNGlLSStSOTNjeDFkT1VkNmEzVXhzbGRQdnBIWkVLcVJnV1kvaDNmRkRYVjRPS3l4a2hHOUUK",
       "endpoints": [
         "https://github.com/adzj64/poe2-quick-price/releases/latest/download/latest.json"
       ],
