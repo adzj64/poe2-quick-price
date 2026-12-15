@@ -1,0 +1,183 @@
+import { tradeHeaders } from "./http";
+import { toExalted, type Rates } from "./money";
+import { buildTradeQuery } from "./query";
+import { RateLimiter } from "./rateLimit";
+import { buildRelaxPlans } from "./relax";
+import { parseStatCatalog } from "./stats";
+import { MIN_LISTINGS, type HttpClient, type ParsedItem, type ParsedMod, type StatEntry } from "./types";
+import type { QueryMod } from "./query";
+import type { RelaxPlan } from "./relax";
+
+const TRADE = "https://www.pathofexile.com";
+const CDN = "https://web.poecdn.com";
+
+export class TradeError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly body: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface ListingPrice {
+  exalted: number;
+  amount: number;
+  currency: string;
+  account?: string;
+}
+
+export interface TradeSearch {
+  queryId: string;
+  total: number;
+  url: string;
+  planIndex: number;
+  plansTried: number;
+  mods: QueryMod[];
+  listings: ListingPrice[];
+}
+
+interface SearchResponse {
+  id?: string;
+  total?: number;
+  result?: string[];
+}
+
+let statCache: { at: number; entries: StatEntry[] } | null = null;
+const searchCache = new Map<string, { at: number; payload: SearchResponse }>();
+const STAT_TTL = 12 * 60 * 60 * 1000;
+const SEARCH_TTL = 10 * 60 * 1000;
+
+export async function loadStatCatalog(http: HttpClient, limiter: RateLimiter): Promise<StatEntry[]> {
+  if (statCache && Date.now() - statCache.at < STAT_TTL) return statCache.entries;
+  await limiter.acquire();
+  const response = await http.request(`${CDN}/api/trade2/data/stats`, { headers: tradeHeaders() });
+  limiter.observe(response.headers);
+  if (response.status >= 400) throw new TradeError(`Stat data ${response.status}`, response.status, response.body);
+  const entries = parseStatCatalog(JSON.parse(response.body));
+  statCache = { at: Date.now(), entries };
+  return entries;
+}
+
+export async function searchItem(options: {
+  item: ParsedItem;
+  selected: ParsedMod[];
+  league: string;
+  http: HttpClient;
+  limiter: RateLimiter;
+  rates: Rates;
+  catalog: StatEntry[];
+}): Promise<TradeSearch> {
+  const plans = buildRelaxPlans(options.selected);
+  let last: { plan: RelaxPlan; index: number; mods: QueryMod[]; payload: SearchResponse } | null = null;
+
+  for (let index = 0; index < plans.length; index++) {
+    const plan = plans[index];
+    const built = buildTradeQuery(options.item, plan, options.selected, options.catalog);
+    const body = JSON.stringify(built.body);
+    const payload = await postSearch(options.league, body, options.http, options.limiter);
+    last = { plan, index, mods: built.mods, payload };
+    const total = payload.total ?? payload.result?.length ?? 0;
+    if (total >= MIN_LISTINGS || index === plans.length - 1) {
+      const listings = await fetchPrices(payload, options);
+      return {
+        queryId: payload.id ?? "",
+        total,
+        url: tradeUrl(options.league, payload.id),
+        planIndex: index,
+        plansTried: index + 1,
+        mods: built.mods,
+        listings,
+      };
+    }
+  }
+  if (last) {
+    const listings = await fetchPrices(last.payload, options);
+    return {
+      queryId: last.payload.id ?? "",
+      total: last.payload.total ?? 0,
+      url: tradeUrl(options.league, last.payload.id),
+      planIndex: last.index,
+      plansTried: last.index + 1,
+      mods: last.mods,
+      listings,
+    };
+  }
+  throw new TradeError("Trade search produced no response", 0, "");
+}
+
+async function postSearch(league: string, body: string, http: HttpClient, limiter: RateLimiter): Promise<SearchResponse> {
+  const cacheKey = `${league}\n${body}`;
+  const cached = searchCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < SEARCH_TTL) return cached.payload;
+  const url = `${TRADE}/api/trade2/search/poe2/${encodeURIComponent(league)}`;
+  await limiter.acquire();
+  const response = await http.request(url, {
+    method: "POST",
+    headers: tradeHeaders({ "Content-Type": "application/json", Referer: "https://www.pathofexile.com/trade2" }),
+    body,
+  });
+  limiter.observe(response.headers);
+  if (response.status === 429 || response.status === 503) {
+    await limiter.acquire();
+    const retry = await http.request(url, {
+      method: "POST",
+      headers: tradeHeaders({ "Content-Type": "application/json", Referer: "https://www.pathofexile.com/trade2" }),
+      body,
+    });
+    limiter.observe(retry.headers);
+    if (retry.status >= 400) throw new TradeError(`Trade search ${retry.status}`, retry.status, retry.body);
+    const payload = JSON.parse(retry.body) as SearchResponse;
+    searchCache.set(cacheKey, { at: Date.now(), payload });
+    return payload;
+  }
+  if (response.status >= 400) throw new TradeError(`Trade search ${response.status}`, response.status, response.body);
+  const payload = JSON.parse(response.body) as SearchResponse;
+  searchCache.set(cacheKey, { at: Date.now(), payload });
+  return payload;
+}
+
+async function fetchPrices(
+  payload: SearchResponse,
+  options: { http: HttpClient; limiter: RateLimiter; rates: Rates },
+): Promise<ListingPrice[]> {
+  const ids = (payload.result ?? []).slice(0, 10);
+  if (!payload.id || ids.length === 0) return [];
+  const url = `${TRADE}/api/trade2/fetch/${ids.join(",")}?query=${encodeURIComponent(payload.id)}&realm=poe2`;
+  await options.limiter.acquire();
+  const response = await options.http.request(url, {
+    headers: tradeHeaders({ Referer: "https://www.pathofexile.com/trade2" }),
+  });
+  options.limiter.observe(response.headers);
+  if (response.status >= 400) throw new TradeError(`Trade fetch ${response.status}`, response.status, response.body);
+  const data = JSON.parse(response.body) as {
+    result?: { listing?: { price?: { amount?: number; currency?: string }; account?: { name?: string } } }[];
+  };
+  const listings: ListingPrice[] = [];
+  for (const row of data.result ?? []) {
+    const price = row.listing?.price;
+    if (!price?.currency || price.amount === undefined) continue;
+    const exalted = toExalted(price.amount, price.currency, options.rates);
+    if (exalted === null) continue;
+    listings.push({
+      exalted,
+      amount: price.amount,
+      currency: price.currency,
+      account: row.listing?.account?.name,
+    });
+  }
+  listings.sort((a, b) => a.exalted - b.exalted);
+  return listings;
+}
+
+export function tradeUrl(league: string, queryId: string | undefined): string {
+  const leaguePath = encodeURIComponent(league);
+  if (!queryId) return `https://www.pathofexile.com/trade2/search/poe2/${leaguePath}`;
+  return `https://www.pathofexile.com/trade2/search/poe2/${leaguePath}/${queryId}`;
+}
+
+export function clearTradeCache() {
+  statCache = null;
+  searchCache.clear();
+}
