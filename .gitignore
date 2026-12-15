@@ -1,0 +1,9 @@
+node_modules
+dist
+src-tauri/target
+src-tauri/gen
+.DS_Store
+*.log
+artifacts
+# Updater private key. The public key lives in tauri.conf.json.
+*.key

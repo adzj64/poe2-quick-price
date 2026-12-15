@@ -1,0 +1,720 @@
+use std::collections::HashMap;
+use std::fs::{create_dir_all, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{Emitter, Manager};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_updater::{Update, UpdaterExt};
+
+static TRADE_LOG: Mutex<()> = Mutex::new(());
+static APP_LOG: Mutex<()> = Mutex::new(());
+static HOTKEY_STATUS: Mutex<String> = Mutex::new(String::new());
+static COPY_BUSY: AtomicBool = AtomicBool::new(false);
+static UPDATE_ITEM: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>> = Mutex::new(None);
+
+struct PendingUpdate {
+    update: Update,
+    bytes: Vec<u8>,
+}
+
+static PENDING_UPDATE: Mutex<Option<PendingUpdate>> = Mutex::new(None);
+
+const HOTKEY: &str = "Ctrl+D";
+
+#[derive(Deserialize)]
+struct HttpReq {
+    url: String,
+    method: String,
+    headers: HashMap<String, String>,
+    body: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HttpRes {
+    status: u16,
+    headers: HashMap<String, String>,
+    body: String,
+    log_path: Option<String>,
+}
+
+fn host_allowed(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    matches!(
+        parsed.host_str(),
+        Some("www.pathofexile.com" | "web.poecdn.com" | "poe.ninja")
+    )
+}
+
+#[tauri::command]
+async fn http_request(req: HttpReq) -> Result<HttpRes, String> {
+    if !host_allowed(&req.url) {
+        return Err("Only the public trade and poe.ninja hosts are allowed.".into());
+    }
+    let method = reqwest::Method::from_bytes(req.method.as_bytes()).map_err(|err| err.to_string())?;
+    let client = reqwest::Client::builder()
+        .build()
+        .map_err(|err| err.to_string())?;
+    let mut builder = client.request(method, &req.url);
+    for (key, value) in req.headers {
+        builder = builder.header(key, value);
+    }
+    if let Some(body) = req.body {
+        builder = builder.body(body);
+    }
+    let response = match builder.send().await {
+        Ok(response) => response,
+        Err(err) => {
+            let log_path = write_trade_log(&req.method, &req.url, None, &HashMap::new(), &err.to_string());
+            let where_logged = log_path
+                .as_deref()
+                .map(|path| format!(" Details were saved to {path}."))
+                .unwrap_or_default();
+            return Err(format!("Could not reach the trade site.{where_logged}"));
+        }
+    };
+    let status = response.status().as_u16();
+    let mut headers = HashMap::new();
+    for (key, value) in response.headers() {
+        if let Ok(text) = value.to_str() {
+            headers.insert(key.as_str().to_string(), text.to_string());
+        }
+    }
+    let body = response.text().await.map_err(|err| err.to_string())?;
+    let note = if status >= 400 || body.len() <= 500 { body.as_str() } else { "" };
+    let log_path = write_trade_log(&req.method, &req.url, Some(status), &headers, note);
+    Ok(HttpRes {
+        status,
+        headers,
+        body,
+        log_path,
+    })
+}
+
+fn trade_log_path() -> PathBuf {
+    data_dir().join("trade.log")
+}
+
+fn is_trade_host(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(|host| host.to_string()))
+        .is_some_and(|host| host == "www.pathofexile.com" || host == "web.poecdn.com")
+}
+
+fn keep_header(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if name.contains("cookie") || name == "authorization" {
+        return false;
+    }
+    matches!(
+        name.as_str(),
+        "server" | "content-type" | "cf-ray" | "cf-mitigated" | "retry-after" | "age" | "cache-control"
+    ) || name.starts_with("x-rate-limit")
+}
+
+/// Append one trade response to `%LOCALAPPDATA%\quick-price\trade.log` (or the home directory).
+fn write_trade_log(
+    method: &str,
+    url: &str,
+    status: Option<u16>,
+    headers: &HashMap<String, String>,
+    note: &str,
+) -> Option<String> {
+    if !is_trade_host(url) {
+        return None;
+    }
+    let path = trade_log_path();
+    let _guard = TRADE_LOG.lock().ok()?;
+    create_dir_all(path.parent()?).ok()?;
+    let mut file = OpenOptions::new().create(true).append(true).open(&path).ok()?;
+    let mut entry = format!("\n---\n{}\n{method} {url}\n", iso_now());
+    if let Some(status) = status {
+        entry.push_str(&format!("status: {status}\n"));
+    }
+    let mut names: Vec<&String> = headers.keys().filter(|name| keep_header(name)).collect();
+    names.sort();
+    for name in names {
+        if let Some(value) = headers.get(name) {
+            entry.push_str(name);
+            entry.push_str(": ");
+            entry.push_str(value);
+            entry.push('\n');
+        }
+    }
+    if !note.is_empty() {
+        let snippet: String = note.chars().take(500).collect();
+        entry.push_str("body: ");
+        entry.push_str(&snippet.replace('\n', " "));
+        entry.push('\n');
+    }
+    file.write_all(entry.as_bytes()).ok()?;
+    Some(path.to_string_lossy().into_owned())
+}
+
+fn iso_now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86400);
+    let tod = secs.rem_euclid(86400) as u32;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        tod / 3600,
+        (tod / 60) % 60,
+        tod % 60
+    )
+}
+
+/// Days since the Unix epoch to a civil date. Howard Hinnant's `civil_from_days`.
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = (z - era * 146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    (year as i32, month as u32, day as u32)
+}
+
+fn data_dir() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("quick-price")
+}
+
+fn append_app_log(line: &str) {
+    let path = data_dir().join("app.log");
+    let Ok(_guard) = APP_LOG.lock() else {
+        return;
+    };
+    if create_dir_all(path.parent().unwrap_or(&path)).is_err() {
+        return;
+    }
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let clean: String = line.chars().filter(|ch| *ch != '\n' && *ch != '\r').take(200).collect();
+    let _ = writeln!(file, "{} {clean}", iso_now());
+}
+
+fn set_hotkey_status(status: &str) {
+    if let Ok(mut guard) = HOTKEY_STATUS.lock() {
+        *guard = status.to_string();
+    }
+}
+
+fn reveal(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("overlay") else {
+        append_app_log("show failed: overlay window missing");
+        return;
+    };
+    let game = game_window();
+    center_on_game_monitor(&window);
+    let _ = window.show();
+    let _ = window.unminimize();
+    // Showing the overlay must not take focus. The next Ctrl+D only copies while the game is focused.
+    restore_game_focus(game);
+}
+
+fn request_price(app: &tauri::AppHandle, source: &str) {
+    let _busy = if source == "hotkey" {
+        if COPY_BUSY.swap(true, Ordering::SeqCst) {
+            append_app_log("ignored repeat Ctrl+D while a copy is in progress");
+            return;
+        }
+        Some(CopyBusy)
+    } else {
+        None
+    };
+    append_app_log(&format!("price requested via {source}"));
+    let text = if source == "hotkey" {
+        copy_hovered_item(app)
+    } else {
+        app.clipboard().read_text().unwrap_or_default()
+    };
+    let first = text.lines().next().unwrap_or("").chars().take(120).collect::<String>();
+    append_app_log(&format!("clipboard first-line: {first}"));
+    reveal(app);
+    if let Err(err) = app.emit("price-request", text) {
+        append_app_log(&format!("emit price-request failed: {err}"));
+    }
+}
+
+struct CopyBusy;
+
+impl Drop for CopyBusy {
+    fn drop(&mut self) {
+        COPY_BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// One Ctrl+Alt+C while Path of Exile is focused, then the new clipboard text.
+/// The previous clipboard is put back. No second keystroke.
+fn copy_hovered_item(app: &tauri::AppHandle) -> String {
+    if !game_is_focused() {
+        append_app_log("game not focused; not sending a key");
+        return app.clipboard().read_text().unwrap_or_default();
+    }
+    let previous = app.clipboard().read_text().unwrap_or_default();
+    if !send_advanced_copy() {
+        append_app_log("advanced copy keystroke failed");
+        return previous;
+    }
+    let mut copied = String::new();
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        if let Ok(text) = app.clipboard().read_text() {
+            if text != previous && text.contains("Rarity:") {
+                copied = text;
+                break;
+            }
+        }
+    }
+    let _ = app.clipboard().write_text(&previous);
+    if copied.contains("Rarity:") {
+        let kind = if copied.contains("{ ") { "advanced" } else { "basic" };
+        append_app_log(&format!("copied {kind} item text"));
+        return copied;
+    }
+    if previous.contains("Rarity:") {
+        append_app_log("advanced copy missed; using clipboard item text");
+        return previous;
+    }
+    append_app_log("copy produced no item");
+    String::new()
+}
+
+fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let price = MenuItem::with_id(app, "price", "Price clipboard", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "Up to date", false, None::<&str>)?;
+    if let Ok(mut slot) = UPDATE_ITEM.lock() {
+        *slot = Some(update.clone());
+    }
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&price, &show, &update, &quit])?;
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
+    TrayIconBuilder::with_id("quick-price")
+        .tooltip("QUICK PRICE")
+        .icon(icon)
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.0.as_str() {
+            "price" => request_price(app, "tray"),
+            "update" => install_pending(true),
+            "show" => {
+                append_app_log("tray show");
+                reveal(app);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .build(app)?;
+    append_app_log("tray ready");
+    Ok(())
+}
+
+fn install_hotkey(app: &tauri::AppHandle) {
+    let registered = app.global_shortcut().on_shortcut(HOTKEY, |app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            request_price(app, "hotkey");
+        }
+    });
+    match registered {
+        Ok(()) => {
+            set_hotkey_status("hotkey registered Ctrl+D");
+            append_app_log("hotkey registered Ctrl+D");
+        }
+        Err(err) => {
+            let message = format!("hotkey failed: {err}");
+            set_hotkey_status(&message);
+            append_app_log(&message);
+            reveal(app);
+            let _ = app.emit("hotkey-failed", message);
+        }
+    }
+}
+
+#[tauri::command]
+fn app_log(line: String) {
+    append_app_log(&line);
+}
+
+#[derive(Clone, serde::Serialize)]
+struct UpdateReady {
+    current: String,
+    version: String,
+}
+
+fn spawn_update_checks(app: &tauri::AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            look_for_update(app.clone()).await;
+            tokio::time::sleep(std::time::Duration::from_secs(3 * 60 * 60)).await;
+        }
+    });
+}
+
+async fn look_for_update(app: tauri::AppHandle) {
+    let updater = match app.updater() {
+        Ok(updater) => updater,
+        Err(err) => {
+            append_app_log(&format!("updater check: {err}"));
+            return;
+        }
+    };
+    match updater.check().await {
+        Ok(Some(update)) => match update.download(|_, _| {}, || {}).await {
+            Ok(bytes) => {
+                let current = update.current_version.clone();
+                let version = update.version.clone();
+                if let Ok(mut slot) = PENDING_UPDATE.lock() {
+                    *slot = Some(PendingUpdate { update, bytes });
+                }
+                mark_update_ready(&app, &current, &version);
+                append_app_log(&format!("updater check: update {version}"));
+            }
+            Err(err) => append_app_log(&format!("updater check: download failed: {err}")),
+        },
+        Ok(None) => append_app_log("updater check: no update"),
+        Err(err) => append_app_log(&format!("updater check: {err}")),
+    }
+}
+
+fn mark_update_ready(app: &tauri::AppHandle, current: &str, version: &str) {
+    let current = current.to_string();
+    let version = version.to_string();
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        if let Ok(slot) = UPDATE_ITEM.lock() {
+            if let Some(item) = slot.as_ref() {
+                let _ = item.set_enabled(true);
+                let _ = item.set_text("Update ready — restart");
+            }
+        }
+        let _ = app.emit("update-ready", UpdateReady { current, version });
+    });
+}
+
+fn install_pending(restart: bool) {
+    let pending = PENDING_UPDATE.lock().ok().and_then(|mut slot| slot.take());
+    let Some(pending) = pending else {
+        append_app_log("updater install: nothing ready");
+        return;
+    };
+    append_app_log("updater install requested");
+    let update = pending.update.restart_after_install(restart);
+    if let Err(err) = update.install(&pending.bytes) {
+        append_app_log(&format!("updater install failed: {err}"));
+        if let Ok(mut slot) = PENDING_UPDATE.lock() {
+            *slot = Some(PendingUpdate { update, bytes: pending.bytes });
+        }
+    }
+}
+
+#[tauri::command]
+fn install_update() {
+    install_pending(true);
+}
+
+#[tauri::command]
+fn startup_status() -> String {
+    HOTKEY_STATUS.lock().map(|status| status.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn cursor_position() -> (i32, i32) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut point = POINT { x: 0, y: 0 };
+        unsafe {
+            GetCursorPos(&mut point);
+        }
+        return (point.x, point.y);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        (120, 120)
+    }
+}
+
+fn game_window() -> isize {
+    #[cfg(windows)]
+    {
+        return windows::poe_hwnd();
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}
+
+fn restore_game_focus(hwnd: isize) {
+    #[cfg(windows)]
+    {
+        if hwnd != 0 {
+            windows::focus_hwnd(hwnd);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+    }
+}
+
+fn game_is_focused() -> bool {
+    #[cfg(windows)]
+    {
+        return windows::poe_focused();
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn send_advanced_copy() -> bool {
+    #[cfg(windows)]
+    {
+        return windows::send_ctrl_alt_c();
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn center_on_game_monitor(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    {
+        if let Some((x, y)) = windows::game_monitor_center() {
+            let size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(400, 560));
+            let left = x - size.width as i32 / 2;
+            let top = y - size.height as i32 / 2;
+            let _ = window.set_position(tauri::PhysicalPosition::new(left, top));
+            append_app_log(&format!("centered on monitor {x},{y}"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::mem::size_of;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
+    use windows_sys::Win32::Foundation::LPARAM;
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetDesktopWindow, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
+        SetForegroundWindow,
+    };
+
+    pub fn poe_focused() -> bool {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            !hwnd.is_null() && poe_window(hwnd)
+        }
+    }
+
+    pub fn poe_hwnd() -> isize {
+        unsafe {
+            let hwnd = GetForegroundWindow();
+            if hwnd.is_null() || !poe_window(hwnd) {
+                return 0;
+            }
+            hwnd as isize
+        }
+    }
+
+    pub fn focus_hwnd(hwnd: isize) {
+        unsafe {
+            let window = hwnd as HWND;
+            if !window.is_null() {
+                SetForegroundWindow(window);
+            }
+        }
+    }
+
+    fn process_name(hwnd: HWND) -> String {
+        unsafe {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == 0 {
+                return String::new();
+            }
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return String::new();
+            }
+            let mut buffer = [0u16; 512];
+            let mut length = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length);
+            CloseHandle(handle);
+            if ok == 0 {
+                return String::new();
+            }
+            String::from_utf16_lossy(&buffer[..length as usize])
+        }
+    }
+
+    /// One chord: Ctrl+Alt+C. That is the game's advanced item copy.
+    pub fn send_ctrl_alt_c() -> bool {
+        unsafe {
+            let inputs = [
+                key_input(VK_CONTROL, 0),
+                key_input(VK_MENU, 0),
+                key_input(0x43u16, 0),
+                key_input(0x43u16, KEYEVENTF_KEYUP),
+                key_input(VK_MENU, KEYEVENTF_KEYUP),
+                key_input(VK_CONTROL, KEYEVENTF_KEYUP),
+            ];
+            let sent = SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32);
+            sent == inputs.len() as u32
+        }
+    }
+
+    fn key_input(vk: u16, flags: u32) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn find_poe_window() -> HWND {
+        unsafe {
+            let mut found: HWND = std::ptr::null_mut();
+            EnumWindows(Some(enum_poe), &mut found as *mut HWND as LPARAM);
+            found
+        }
+    }
+
+    unsafe extern "system" fn enum_poe(hwnd: HWND, lparam: LPARAM) -> i32 {
+        if IsWindowVisible(hwnd) == 0 {
+            return 1;
+        }
+        if poe_window(hwnd) {
+            let found = &mut *(lparam as *mut HWND);
+            *found = hwnd;
+            return 0;
+        }
+        1
+    }
+
+    fn poe_window(hwnd: HWND) -> bool {
+        unsafe {
+            if process_name(hwnd).to_lowercase().contains("pathofexile") {
+                return true;
+            }
+            let mut title = [0u16; 256];
+            let len = GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32);
+            if len <= 0 {
+                return false;
+            }
+            String::from_utf16_lossy(&title[..len as usize])
+                .to_lowercase()
+                .contains("path of exile")
+        }
+    }
+
+    pub fn game_monitor_center() -> Option<(i32, i32)> {
+        unsafe {
+            let poe = find_poe_window();
+            let hwnd = if !poe.is_null() {
+                poe
+            } else {
+                let foreground = GetForegroundWindow();
+                if foreground.is_null() { GetDesktopWindow() } else { foreground }
+            };
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if monitor.is_null() {
+                return None;
+            }
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                rcMonitor: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                rcWork: RECT { left: 0, top: 0, right: 0, bottom: 0 },
+                dwFlags: 0,
+            };
+            if GetMonitorInfoW(monitor, &mut info) == 0 {
+                return None;
+            }
+            let work = info.rcWork;
+            Some(((work.left + work.right) / 2, (work.top + work.bottom) / 2))
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            http_request,
+            cursor_position,
+            app_log,
+            startup_status,
+            install_update
+        ])
+        .setup(|app| {
+            append_app_log("startup");
+            if let Err(err) = install_tray(app.handle()) {
+                append_app_log(&format!("tray failed: {err}"));
+            }
+            install_hotkey(app.handle());
+            spawn_update_checks(app.handle());
+            if std::env::var("QUICK_PRICE_SHOW").ok().as_deref() == Some("1") {
+                append_app_log("show requested by QUICK_PRICE_SHOW");
+                reveal(app.handle());
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while running QUICK PRICE")
+        .run(|_app, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                install_pending(false);
+            }
+        });
+}

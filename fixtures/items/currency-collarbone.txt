@@ -1,0 +1,10 @@
+Item Class: Stackable Currency
+Rarity: Currency
+Preserved Collarbone
+--------
+Stack Size: 1/10
+--------
+Desecrates a Rare Amulet, Ring or Belt
+--------
+Right click this item then left click an item to apply it.
+Shift click to unstack.

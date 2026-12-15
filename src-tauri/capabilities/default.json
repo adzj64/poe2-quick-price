@@ -1,0 +1,15 @@
+{
+  "identifier": "default",
+  "description": "Clipboard read, hotkey, and a window near the cursor. No input is sent to the game.",
+  "windows": ["overlay"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-position",
+    "global-shortcut:allow-register",
+    "clipboard-manager:allow-read-text",
+    "opener:allow-open-url",
+    "updater:default"
+  ]
+}

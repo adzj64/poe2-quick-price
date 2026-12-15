@@ -1,0 +1,310 @@
+{
+  "userAgent": "QuickPrice/0.1 (contact: github.com/adzj64)",
+  "checkedAt": "2026-12-15T09:17:44.194Z",
+  "league": "Conquerors of Wraeclast",
+  "tradeSearch": {
+    "url": "https://www.pathofexile.com/api/trade2/search/poe2/Conquerors%20of%20Wraeclast",
+    "status": 403,
+    "rateLimit": {
+      "policy": null,
+      "rules": null,
+      "ip": null,
+      "state": null,
+      "retryAfter": null
+    },
+    "body": "{\n    \"error\": {\n        \"code\": 6,\n        \"message\": \"Forbidden\"\n    }\n}"
+  },
+  "rare": {
+    "ok": false,
+    "error": "The trade site refused the request (403). It still works from a normal home connection.",
+    "item": {
+      "itemClass": "Body Armours",
+      "rarity": "Rare",
+      "name": "Golem Hide",
+      "baseType": "Expert Hexer's Robe",
+      "category": "armour",
+      "sockets": 3,
+      "corrupted": true,
+      "fractured": false,
+      "unidentified": false,
+      "mirrored": false,
+      "stackable": false,
+      "mods": [
+        {
+          "text": "60% increased Armour, Evasion and Energy Shield",
+          "pattern": "#% increased Armour, Evasion and Energy Shield",
+          "values": [
+            60
+          ],
+          "kind": "rune"
+        },
+        {
+          "text": "+86 to maximum Energy Shield",
+          "pattern": "# to maximum Energy Shield",
+          "values": [
+            86
+          ],
+          "kind": "explicit"
+        },
+        {
+          "text": "93% increased Energy Shield",
+          "pattern": "#% increased Energy Shield",
+          "values": [
+            93
+          ],
+          "kind": "explicit"
+        },
+        {
+          "text": "+193 to maximum Life",
+          "pattern": "# to maximum Life",
+          "values": [
+            193
+          ],
+          "kind": "explicit"
+        },
+        {
+          "text": "+35% to Fire Resistance",
+          "pattern": "#% to Fire Resistance",
+          "values": [
+            35
+          ],
+          "kind": "explicit"
+        },
+        {
+          "text": "+40% to Cold Resistance",
+          "pattern": "#% to Cold Resistance",
+          "values": [
+            40
+          ],
+          "kind": "explicit"
+        },
+        {
+          "text": "+64 to Stun Threshold",
+          "pattern": "# to Stun Threshold",
+          "values": [
+            64
+          ],
+          "kind": "explicit"
+        }
+      ],
+      "quality": 20,
+      "itemLevel": 80
+    },
+    "league": "Conquerors of Wraeclast",
+    "mods": [
+      {
+        "text": "+193 to maximum Life",
+        "pattern": "# to maximum Life",
+        "min": 0,
+        "kind": "explicit"
+      },
+      {
+        "text": "+40% to Cold Resistance",
+        "pattern": "#% to Cold Resistance",
+        "min": 0,
+        "kind": "explicit"
+      },
+      {
+        "text": "+35% to Fire Resistance",
+        "pattern": "#% to Fire Resistance",
+        "min": 0,
+        "kind": "explicit"
+      },
+      {
+        "text": "93% increased Energy Shield",
+        "pattern": "#% increased Energy Shield",
+        "min": 0,
+        "kind": "explicit"
+      },
+      {
+        "text": "+86 to maximum Energy Shield",
+        "pattern": "# to maximum Energy Shield",
+        "min": 0,
+        "kind": "explicit"
+      },
+      {
+        "text": "60% increased Armour, Evasion and Energy Shield",
+        "pattern": "#% increased Armour, Evasion and Energy Shield",
+        "min": 0,
+        "kind": "rune"
+      }
+    ]
+  },
+  "divine": {
+    "ok": true,
+    "item": {
+      "itemClass": "Stackable Currency",
+      "rarity": "Currency",
+      "name": "Divine Orb",
+      "baseType": "Divine Orb",
+      "category": "stackable",
+      "sockets": 0,
+      "corrupted": false,
+      "fractured": false,
+      "unidentified": false,
+      "mirrored": false,
+      "stackable": true,
+      "mods": [],
+      "stackSize": 260,
+      "stackMax": 10
+    },
+    "league": "Conquerors of Wraeclast",
+    "source": "ninja",
+    "listAt": {
+      "exalted": 36086,
+      "divine": 246.99520876112254,
+      "label": "247 div"
+    },
+    "unit": {
+      "exalted": 146.1,
+      "divine": 1,
+      "label": "1 div"
+    },
+    "stackSize": 260,
+    "low": {
+      "exalted": 37986,
+      "divine": 260,
+      "label": "260 div"
+    },
+    "median": {
+      "exalted": 37986,
+      "divine": 260,
+      "label": "260 div"
+    },
+    "high": {
+      "exalted": 37986,
+      "divine": 260,
+      "label": "260 div"
+    },
+    "mods": [],
+    "listings": 0,
+    "total": 0,
+    "relaxedSteps": 0,
+    "tradeUrl": "https://poe.ninja/poe2/economy/conquerors-of-wraeclast/currency/divine-orb",
+    "note": "poe.ninja Currency average. List price is 5% under that, for a quick sale."
+  },
+  "rune": {
+    "ok": true,
+    "item": {
+      "itemClass": "Socketable",
+      "rarity": "Currency",
+      "name": "Iron Rune",
+      "baseType": "Iron Rune",
+      "category": "stackable",
+      "sockets": 0,
+      "corrupted": false,
+      "fractured": false,
+      "unidentified": false,
+      "mirrored": false,
+      "stackable": true,
+      "mods": [
+        {
+          "text": "Martial Weapon: 20% increased Physical Damage",
+          "pattern": "Martial Weapon: #% increased Physical Damage",
+          "values": [
+            20
+          ],
+          "kind": "explicit"
+        }
+      ],
+      "stackSize": 32,
+      "stackMax": 10
+    },
+    "league": "Conquerors of Wraeclast",
+    "source": "ninja",
+    "listAt": {
+      "exalted": 333,
+      "divine": 2.2792607802874745,
+      "label": "2.28 div"
+    },
+    "unit": {
+      "exalted": 10.983797999999998,
+      "divine": 0.07518,
+      "label": "11 ex"
+    },
+    "stackSize": 32,
+    "low": {
+      "exalted": 351.48153599999995,
+      "divine": 2.40576,
+      "label": "2.41 div"
+    },
+    "median": {
+      "exalted": 351.48153599999995,
+      "divine": 2.40576,
+      "label": "2.41 div"
+    },
+    "high": {
+      "exalted": 351.48153599999995,
+      "divine": 2.40576,
+      "label": "2.41 div"
+    },
+    "mods": [],
+    "listings": 0,
+    "total": 0,
+    "relaxedSteps": 0,
+    "tradeUrl": "https://poe.ninja/poe2/economy/conquerors-of-wraeclast/runes/iron-rune",
+    "note": "poe.ninja Runes average. List price is 5% under that, for a quick sale."
+  },
+  "soulCore": {
+    "ok": true,
+    "item": {
+      "itemClass": "Socketable",
+      "rarity": "Currency",
+      "name": "Soul Core of Jiquani",
+      "baseType": "Soul Core of Jiquani",
+      "category": "stackable",
+      "sockets": 0,
+      "corrupted": false,
+      "fractured": false,
+      "unidentified": false,
+      "mirrored": false,
+      "stackable": true,
+      "mods": [
+        {
+          "text": "Martial Weapon: Recover 2% of Life on Kill",
+          "pattern": "Martial Weapon: Recover #% of Life on Kill",
+          "values": [
+            2
+          ],
+          "kind": "explicit"
+        }
+      ],
+      "stackSize": 3,
+      "stackMax": 10
+    },
+    "league": "Conquerors of Wraeclast",
+    "source": "ninja",
+    "listAt": {
+      "exalted": 65,
+      "divine": 0.44490075290896647,
+      "label": "65 ex"
+    },
+    "unit": {
+      "exalted": 22.89387,
+      "divine": 0.1567,
+      "label": "22.9 ex"
+    },
+    "stackSize": 3,
+    "low": {
+      "exalted": 68.68161,
+      "divine": 0.4701000000000001,
+      "label": "68.7 ex"
+    },
+    "median": {
+      "exalted": 68.68161,
+      "divine": 0.4701000000000001,
+      "label": "68.7 ex"
+    },
+    "high": {
+      "exalted": 68.68161,
+      "divine": 0.4701000000000001,
+      "label": "68.7 ex"
+    },
+    "mods": [],
+    "listings": 0,
+    "total": 0,
+    "relaxedSteps": 0,
+    "tradeUrl": "https://poe.ninja/poe2/economy/conquerors-of-wraeclast/soulcores/soul-core-of-jiquani",
+    "note": "poe.ninja SoulCores average. List price is 5% under that, for a quick sale."
+  }
+}
