@@ -1,0 +1,25 @@
+Item Class: Bows
+Rarity: Unique
+The Flame of Hope
+Tribal Bow
+--------
+Quality: +20% (augmented)
+--------
+Physical Damage: 28-52
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.30
+--------
+Requires: Level 16, 41 Dex
+--------
+Sockets: S S
+--------
+Item Level: 80
+--------
+{ Unique Modifier }
+Grants Skill: Level 18(16-20) Blazing Vortex
+{ Unique Modifier — Attack, Speed }
+18(15-20)% increased Attack Speed
+{ Unique Modifier — Damage, Elemental, Fire, Attack }
+Adds 148(140-160) to 466(440-480) Fire Damage
+--------
+5% increased Attack Speed (rune)

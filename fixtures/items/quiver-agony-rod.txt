@@ -1,0 +1,25 @@
+Item Class: Quivers
+Rarity: Rare
+Agony Rod
+Toxic Quiver
+--------
+Requires: Level 48
+--------
+Item Level: 80
+--------
+{ Prefix Modifier "Burning" (Tier: 2) — Damage, Fire, Attack }
+Adds 19(15-25) to 32(28-40) Fire Damage to Attacks
+{ Prefix Modifier "Chilling" (Tier: 2) — Damage, Cold, Attack }
+Adds 15(12-20) to 23(20-30) Cold Damage to Attacks
+{ Prefix Modifier "of Mastery" (Tier: 1) — Attack, Speed }
+15(13-16)% increased Attack Speed
+{ Suffix Modifier "of Poison" (Tier: 2) — Damage, Chaos, Ailment }
+20(16-25)% increased Magnitude of Poison you inflict
+{ Suffix Modifier "of Precision" (Tier: 4) — Attack }
++306(250-350) to Accuracy Rating
+{ Suffix Modifier "of the Marksman" (Tier: 1) — Attack, Gem }
++1(1-1) to Level of all Projectile Skills
+{ Suffix Modifier "of Incision" (Tier: 1) — Attack, Critical }
+24(20-28)% increased Critical Hit Chance for Attacks
+--------
+Can only be equipped if you are wielding a Bow.

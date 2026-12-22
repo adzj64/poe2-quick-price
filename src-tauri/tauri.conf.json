@@ -1,0 +1,94 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "QUICK PRICE",
+  "version": "0.1.0",
+  "identifier": "com.quickprice.overlay",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "overlay",
+        "title": "QUICK PRICE",
+        "width": 400,
+        "height": 560,
+        "visible": false,
+        "decorations": false,
+        "transparent": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": false,
+        "resizable": false,
+        "shadow": false
+      },
+      {
+        "label": "badges",
+        "title": "Stash badges",
+        "url": "badges.html",
+        "width": 800,
+        "height": 800,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false
+      },
+      {
+        "label": "stash",
+        "title": "Whole stash",
+        "url": "stash.html",
+        "width": 300,
+        "height": 620,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false
+      },
+      {
+        "label": "settings",
+        "title": "QUICK PRICE Settings",
+        "url": "settings.html",
+        "width": 420,
+        "height": 640,
+        "visible": false,
+        "decorations": true,
+        "alwaysOnTop": true,
+        "resizable": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM3RENERDQ3M0VBMjg4QjgKUldTNGlLSStSOTNjeDFkT1VkNmEzVXhzbGRQdnBIWkVLcVJnV1kvaDNmRkRYVjRPS3l4a2hHOUUK",
+      "endpoints": [
+        "https://github.com/adzj64/poe2-quick-price/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "quiet"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ]
+  }
+}

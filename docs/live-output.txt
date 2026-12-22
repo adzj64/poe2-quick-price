@@ -1,0 +1,41 @@
+User-Agent: QuickPrice/0.1 (contact: github.com/adzj64)
+League: Conquerors of Wraeclast
+
+Trade search 403 https://www.pathofexile.com/api/trade2/search/poe2/Conquerors%20of%20Wraeclast
+Rate-limit headers: {"policy":null,"rules":null,"ip":null,"state":null,"retryAfter":null}
+{
+    "error": {
+        "code": 6,
+        "message": "Forbidden"
+    }
+}
+
+Rare armour:
+  failed: The trade site refused the request (403). It still works from a normal home connection.
+
+Divine Orb stack:
+  source: ninja
+  list at: 247 div (36086.00 ex)
+  low / median / high: 260 div / 260 div / 260 div
+  each: 1 div  stack 260
+  listings priced: 0 of 0, relaxed steps: 0
+  open: https://poe.ninja/poe2/economy/conquerors-of-wraeclast/currency/divine-orb
+  note: poe.ninja Currency average. List price is 5% under that, for a quick sale.
+
+Iron Rune:
+  source: ninja
+  list at: 2.28 div (333.00 ex)
+  low / median / high: 2.41 div / 2.41 div / 2.41 div
+  each: 11 ex  stack 32
+  listings priced: 0 of 0, relaxed steps: 0
+  open: https://poe.ninja/poe2/economy/conquerors-of-wraeclast/runes/iron-rune
+  note: poe.ninja Runes average. List price is 5% under that, for a quick sale.
+
+Soul Core of Jiquani:
+  source: ninja
+  list at: 65 ex (65.00 ex)
+  low / median / high: 68.7 ex / 68.7 ex / 68.7 ex
+  each: 22.9 ex  stack 3
+  listings priced: 0 of 0, relaxed steps: 0
+  open: https://poe.ninja/poe2/economy/conquerors-of-wraeclast/soulcores/soul-core-of-jiquani
+  note: poe.ninja SoulCores average. List price is 5% under that, for a quick sale.
