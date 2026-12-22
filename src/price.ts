@@ -13,6 +13,8 @@ import type { HttpClient, ParsedItem } from "./types";
 const CDN = "https://web.poecdn.com";
 const NINJA_LEAGUES = "https://poe.ninja/poe2/api/economy/leagues";
 let leagueCache: { at: number; leagues: League[] } | null = null;
+const PRICE_TTL = 3 * 60 * 1000;
+const priceCache = new Map<string, { at: number; result: PriceResult }>();
 
 export interface PriceQuote {
   ok: true;
@@ -70,9 +72,15 @@ export async function priceCheck(
   league: string | undefined,
   http: HttpClient,
   limiter: RateLimiter = new RateLimiter(),
+  signal?: AbortSignal,
 ): Promise<PriceResult> {
+  const cacheKey = `${league ?? ""}\n${text}`;
+  const cached = priceCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < PRICE_TTL) return cached.result;
+
   const item = parseItem(text);
   if (!item) return { ok: false, error: "Clipboard is not a Path of Exile 2 item.", mods: [] };
+  if (signal?.aborted) return { ok: false, error: "Price check cancelled.", item, mods: [] };
 
   let leagues: League[];
   try {
@@ -160,7 +168,7 @@ export async function priceCheck(
   const selected = selectMods(item);
   try {
     const catalog = await loadStatCatalog(http, limiter);
-    const found = await searchItem({ item, selected, league: chosen, http, limiter, rates, catalog });
+    const found = await searchItem({ item, selected, league: chosen, http, limiter, rates, catalog, signal });
     if (found.listings.length === 0) {
       return {
         ok: false,
@@ -180,7 +188,7 @@ export async function priceCheck(
       found.confidence === "low"
         ? `Low confidence: ${found.listings.length} comparable listing${found.listings.length === 1 ? "" : "s"}. List price is the cheapest of those.`
         : "";
-    return {
+    const quote: PriceResult = {
       ok: true,
       item,
       league: chosen,
@@ -196,7 +204,12 @@ export async function priceCheck(
       tradeUrl: found.url,
       note: [widened, lowConfidence].filter(Boolean).join(" ") || undefined,
     };
+    priceCache.set(cacheKey, { at: Date.now(), result: quote });
+    return quote;
   } catch (error) {
+    if (signal?.aborted || (error instanceof TradeError && error.message === "Price check cancelled.")) {
+      return { ok: false, error: "Price check cancelled.", item, league: chosen, mods: [] };
+    }
     const mods = selected.map((mod) => ({
       text: mod.text,
       pattern: mod.pattern,
@@ -205,6 +218,10 @@ export async function priceCheck(
     }));
     return { ok: false, error: errorMessage(error), item, league: chosen, mods };
   }
+}
+
+export function clearPriceCache() {
+  priceCache.clear();
 }
 
 function errorMessage(error: unknown): string {

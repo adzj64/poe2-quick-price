@@ -16,6 +16,7 @@ export function fetchClient(): HttpClient {
         method: init?.method ?? "GET",
         headers: init?.headers,
         body: init?.body,
+        signal: init?.signal,
       });
       const headers: Record<string, string> = {};
       response.headers.forEach((value, key) => {

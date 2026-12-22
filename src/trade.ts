@@ -4,7 +4,7 @@ import { buildTradeQuery } from "./query";
 import { RateLimiter } from "./rateLimit";
 import { buildRelaxPlans } from "./relax";
 import { parseStatCatalog } from "./stats";
-import { MIN_LISTINGS, type HttpClient, type HttpResponse, type ParsedItem, type ParsedMod, type StatEntry } from "./types";
+import { MAX_SEARCHES, MIN_LISTINGS, type HttpClient, type HttpResponse, type ParsedItem, type ParsedMod, type StatEntry } from "./types";
 import type { QueryMod } from "./query";
 import type { RelaxPlan } from "./relax";
 
@@ -100,16 +100,18 @@ export async function searchItem(options: {
   limiter: RateLimiter;
   rates: Rates;
   catalog: StatEntry[];
+  signal?: AbortSignal;
 }): Promise<TradeSearch> {
-  const plans = buildRelaxPlans(options.selected);
+  const plans = buildRelaxPlans(options.selected).slice(0, MAX_SEARCHES);
   let fallback: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number; confidence: "high" | "low" } | null =
     null;
 
   for (let index = 0; index < plans.length; index++) {
+    throwIfAborted(options.signal);
     const plan = plans[index];
     const built = buildTradeQuery(options.item, plan, options.selected, options.catalog);
     const body = JSON.stringify(built.body);
-    const payload = await postSearch(options.league, body, options.http, options.limiter);
+    const payload = await postSearch(options.league, body, options.http, options.limiter, options.signal);
     const total = payload.total ?? payload.result?.length ?? 0;
     if (payload.error || total <= 0) continue;
     const droppedAnchor = options.selected.slice(plan.modCount).some((mod) => mod.anchor) || plan.useAltStats;
@@ -124,7 +126,7 @@ export async function searchItem(options: {
 
 async function finishSearch(
   step: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number },
-  options: { http: HttpClient; limiter: RateLimiter; rates: Rates; league: string },
+  options: { http: HttpClient; limiter: RateLimiter; rates: Rates; league: string; signal?: AbortSignal },
   confidence: "high" | "low",
 ): Promise<TradeSearch> {
   const listings = await fetchPrices(step.payload, options);
@@ -140,24 +142,36 @@ async function finishSearch(
   };
 }
 
-async function postSearch(league: string, body: string, http: HttpClient, limiter: RateLimiter): Promise<SearchResponse> {
+async function postSearch(
+  league: string,
+  body: string,
+  http: HttpClient,
+  limiter: RateLimiter,
+  signal?: AbortSignal,
+): Promise<SearchResponse> {
   const cacheKey = `${league}\n${body}`;
   const cached = searchCache.get(cacheKey);
   if (cached && Date.now() - cached.at < SEARCH_TTL) return cached.payload;
   const url = `${TRADE}/api/trade2/search/poe2/${encodeURIComponent(league)}`;
+  throwIfAborted(signal);
   await limiter.acquire();
+  throwIfAborted(signal);
   const response = await http.request(url, {
     method: "POST",
     headers: tradeHeaders({ "Content-Type": "application/json", Referer: "https://www.pathofexile.com/trade2" }),
     body,
+    signal,
   });
   limiter.observe(response.headers);
   if (response.status === 429 || response.status === 503) {
+    throwIfAborted(signal);
     await limiter.acquire();
+    throwIfAborted(signal);
     const retry = await http.request(url, {
       method: "POST",
       headers: tradeHeaders({ "Content-Type": "application/json", Referer: "https://www.pathofexile.com/trade2" }),
       body,
+      signal,
     });
     limiter.observe(retry.headers);
     if (retry.status >= 400) throw httpFailure("Trade search", retry);
@@ -173,14 +187,17 @@ async function postSearch(league: string, body: string, http: HttpClient, limite
 
 async function fetchPrices(
   payload: SearchResponse,
-  options: { http: HttpClient; limiter: RateLimiter; rates: Rates },
+  options: { http: HttpClient; limiter: RateLimiter; rates: Rates; signal?: AbortSignal },
 ): Promise<ListingPrice[]> {
   const ids = (payload.result ?? []).slice(0, 10);
   if (!payload.id || ids.length === 0) return [];
   const url = `${TRADE}/api/trade2/fetch/${ids.join(",")}?query=${encodeURIComponent(payload.id)}&realm=poe2`;
+  throwIfAborted(options.signal);
   await options.limiter.acquire();
+  throwIfAborted(options.signal);
   const response = await options.http.request(url, {
     headers: tradeHeaders({ Referer: "https://www.pathofexile.com/trade2" }),
+    signal: options.signal,
   });
   options.limiter.observe(response.headers);
   if (response.status >= 400) throw httpFailure("Trade fetch", response);
@@ -213,4 +230,8 @@ export function tradeUrl(league: string, queryId: string | undefined): string {
 export function clearTradeCache() {
   statCache = null;
   searchCache.clear();
+}
+
+export function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) throw new TradeError("Price check cancelled.", 0, "");
 }

@@ -71,6 +71,15 @@ struct HttpRes {
     log_path: Option<String>,
 }
 
+async fn wait_for_cancel(started: u64) {
+    loop {
+        if HTTP_GEN.load(std::sync::atomic::Ordering::SeqCst) != started {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+}
+
 fn host_allowed(url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
@@ -81,11 +90,30 @@ fn host_allowed(url: &str) -> bool {
     )
 }
 
+static HTTP_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[tauri::command]
+fn cancel_http() {
+    HTTP_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn trade_log_line(line: String) {
+    let path = trade_log_path();
+    let Ok(_guard) = TRADE_LOG.lock() else { return };
+    let Some(parent) = path.parent() else { return };
+    let _ = create_dir_all(parent);
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "{} {line}", iso_now());
+    }
+}
+
 #[tauri::command]
 async fn http_request(req: HttpReq) -> Result<HttpRes, String> {
     if !host_allowed(&req.url) {
         return Err("Only the public trade and poe.ninja hosts are allowed.".into());
     }
+    let started = HTTP_GEN.load(std::sync::atomic::Ordering::SeqCst);
     let method = reqwest::Method::from_bytes(req.method.as_bytes()).map_err(|err| err.to_string())?;
     let client = reqwest::Client::builder()
         .build()
@@ -97,7 +125,10 @@ async fn http_request(req: HttpReq) -> Result<HttpRes, String> {
     if let Some(body) = req.body {
         builder = builder.body(body);
     }
-    let response = match builder.send().await {
+    let response = match tokio::select! {
+        response = builder.send() => response,
+        _ = wait_for_cancel(started) => return Err("Price check cancelled.".into()),
+    } {
         Ok(response) => response,
         Err(err) => {
             let log_path = write_trade_log(&req.method, &req.url, None, &HashMap::new(), &err.to_string());
@@ -305,14 +336,18 @@ fn copy_hovered_item(app: &tauri::AppHandle) -> String {
         return previous;
     }
     let mut copied = String::new();
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(40));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(800);
+    loop {
         if let Ok(text) = app.clipboard().read_text() {
             if text != previous && text.contains("Rarity:") {
                 copied = text;
                 break;
             }
         }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let _ = app.clipboard().write_text(&previous);
     if copied.contains("Rarity:") {
@@ -1415,6 +1450,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             http_request,
+            cancel_http,
+            trade_log_line,
             cursor_position,
             app_log,
             startup_status,

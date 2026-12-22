@@ -8,7 +8,7 @@ import { parseItem } from "../src/parser";
 import { buildTradeQuery } from "../src/query";
 import { RateLimiter } from "../src/rateLimit";
 import { buildRelaxPlans } from "../src/relax";
-import { searchItem } from "../src/trade";
+import { clearTradeCache, searchItem } from "../src/trade";
 import type { HttpClient, StatEntry } from "../src/types";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/items");
@@ -57,6 +57,7 @@ describe("gloom fist gloves", () => {
     const guards = selected.filter((mod) => mod.protected).length;
     expect(guards).toBeGreaterThanOrEqual(2);
     for (const plan of plans) expect(plan.modCount).toBeGreaterThanOrEqual(guards);
+    expect(plans.length).toBeLessThanOrEqual(3);
     expect(plans.every((plan) => plan.ratio === 0 || plan.ratio >= 0.85)).toBe(true);
     const first = buildTradeQuery(item, plans[0], selected, catalog);
     const ids = first.mods.map((mod) => mod.statId);
@@ -221,6 +222,63 @@ describe("gloom fist gloves", () => {
     const fire = found.mods.find((mod) => mod.statId === "explicit.stat_1573130764");
     expect(attack?.min).toBeGreaterThanOrEqual(13);
     expect(fire?.min).toBeGreaterThanOrEqual(26);
+  });
+
+  it("stops after three searches even when every search is empty", async () => {
+    clearTradeCache();
+    let searches = 0;
+    const http: HttpClient = {
+      async request(url) {
+        if (url.includes("/search/")) {
+          searches += 1;
+          return { status: 200, headers: {}, body: JSON.stringify({ id: "none", total: 0, result: [] }) };
+        }
+        return { status: 200, headers: {}, body: JSON.stringify({ result: [] }) };
+      },
+    };
+    await expect(
+      searchItem({
+        item,
+        selected,
+        league: "Standard",
+        http,
+        limiter: new RateLimiter(),
+        rates: { exaltedPerDivine: 145, chaosPerDivine: 26, divinePerUnit: new Map() },
+        catalog,
+      }),
+    ).rejects.toThrow(/No comparable listings/);
+    expect(searches).toBeGreaterThan(0);
+    expect(searches).toBeLessThanOrEqual(3);
+  });
+
+  it("stops a superseded search instead of spending more trade requests", async () => {
+    clearTradeCache();
+    let searches = 0;
+    const controller = new AbortController();
+    const http: HttpClient = {
+      async request(url, init) {
+        if (init?.signal?.aborted) throw new DOMException("Price check cancelled.", "AbortError");
+        if (url.includes("/search/")) {
+          searches += 1;
+          controller.abort();
+          return { status: 200, headers: {}, body: JSON.stringify({ id: "slow", total: 0, result: [] }) };
+        }
+        return { status: 200, headers: {}, body: JSON.stringify({ result: [] }) };
+      },
+    };
+    await expect(
+      searchItem({
+        item,
+        selected,
+        league: "Standard",
+        http,
+        limiter: new RateLimiter(),
+        rates: { exaltedPerDivine: 145, chaosPerDivine: 26, divinePerUnit: new Map() },
+        catalog,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/cancelled/);
+    expect(searches).toBe(1);
   });
 });
 

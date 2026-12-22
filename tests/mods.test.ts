@@ -85,8 +85,10 @@ describe("mod selection", () => {
     expect(speed?.id).toBe("explicit.stat_210067635");
     const globalSpeed = matchStat("#% increased Attack Speed", "explicit", "jewellery", catalog);
     expect(globalSpeed?.id).toBe("explicit.stat_681332047");
-    const body = query.body as { query: { filters: { type_filters: { filters: { ilvl: { min: number } } }; equipment_filters: { filters: { rune_sockets: { min: number } } }; misc_filters: { filters: { corrupted: { option: string } } } } } };
-    expect(body.query.filters.type_filters.filters.ilvl.min).toBe(75);
+    const body = query.body as { query: { type?: string; filters: { type_filters: { filters: { category?: { option: string }; ilvl?: { min: number } } }; equipment_filters: { filters: { rune_sockets: { min: number } } }; misc_filters: { filters: { corrupted: { option: string } } } } } };
+    expect(body.query.type).toBeUndefined();
+    expect(body.query.filters.type_filters.filters.category?.option).toBe("armour.chest");
+    expect(body.query.filters.type_filters.filters.ilvl).toBeUndefined();
     expect(body.query.filters.equipment_filters.filters.rune_sockets.min).toBe(3);
     expect(body.query.filters.misc_filters.filters.corrupted.option).toBe("true");
   });

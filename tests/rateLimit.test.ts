@@ -48,6 +48,32 @@ describe("rate limiter", () => {
     expect(clock.slept[0]).toBe(12_000);
   });
 
+  it("does not sleep while the bucket still has a free slot", async () => {
+    const clock = fakeClock();
+    clock.limiter.observe({
+      "x-rate-limit-ip": "5:10:60",
+      "x-rate-limit-ip-state": "2:10:0",
+    });
+    await clock.limiter.acquire();
+    expect(clock.slept).toEqual([]);
+  });
+
+  it("waits only until the oldest request leaves the window", async () => {
+    const clock = fakeClock();
+    clock.limiter.observe({
+      "x-rate-limit-ip": "1:10:60",
+      "x-rate-limit-ip-state": "0:10:0",
+    });
+    await clock.limiter.acquire();
+    clock.advance(7_000);
+    clock.limiter.observe({
+      "x-rate-limit-ip": "1:10:60",
+      "x-rate-limit-ip-state": "1:10:0",
+    });
+    await clock.limiter.acquire();
+    expect(clock.slept).toEqual([3_000]);
+  });
+
   it("lets a request through when the budget has room", async () => {
     const clock = fakeClock();
     clock.limiter.observe({

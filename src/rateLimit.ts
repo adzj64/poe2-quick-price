@@ -2,18 +2,28 @@
  * Honours Path of Exile `X-Rate-Limit-*` and `Retry-After`.
  *
  * A rule `hits:period:penalty` (seconds) is paired with state
- * `used:period:penaltyRemaining`. Requests wait on this object so they
- * cannot run in parallel.
+ * `used:period:penaltyRemaining`. A request waits only when a bucket has
+ * no remaining slot, a penalty is active, or the server sent Retry-After.
+ * The wait lasts until the oldest request in that window falls out, not a
+ * fresh full period after the latest response.
  */
 export class RateLimiter {
   private chain: Promise<void> = Promise.resolve();
-  private buckets: Bucket[] = [];
+  private rules: Rule[] = [];
+  private hits: number[] = [];
   private retryAt = 0;
+  private penaltyUntil = 0;
+  private observedAt = 0;
 
   constructor(
     private now: () => number = Date.now,
     private sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    private onWait?: (ms: number) => void,
   ) {}
+
+  setWaitListener(onWait: ((ms: number) => void) | undefined) {
+    this.onWait = onWait;
+  }
 
   observe(headers: Record<string, string>) {
     const lower = lowerKeys(headers);
@@ -21,7 +31,8 @@ export class RateLimiter {
     if (retry && /^\d+(\.\d+)?$/.test(retry.trim())) {
       this.retryAt = Math.max(this.retryAt, this.now() + Number(retry) * 1000);
     }
-    const next: Bucket[] = [];
+    const next: Rule[] = [];
+    let penaltyUntil = this.penaltyUntil;
     for (const scope of ["ip", "account"]) {
       const rules = lower[`x-rate-limit-${scope}`];
       if (!rules) continue;
@@ -31,17 +42,20 @@ export class RateLimiter {
         const [used, , penaltyLeft] = (states[index] ?? "0:0:0").split(":").map(Number);
         if (!hits || !period) return;
         const now = this.now();
+        if (penaltyLeft) penaltyUntil = Math.max(penaltyUntil, now + penaltyLeft * 1000);
         next.push({
           limit: hits,
           periodMs: period * 1000,
           used: used || 0,
-          resetAt: now + period * 1000,
-          penaltyUntil: penaltyLeft ? now + penaltyLeft * 1000 : 0,
           penaltyMs: (penalty || 0) * 1000,
         });
       });
     }
-    if (next.length) this.buckets = next;
+    if (next.length) {
+      this.rules = next;
+      this.observedAt = this.now();
+      this.penaltyUntil = penaltyUntil;
+    }
   }
 
   async acquire(): Promise<void> {
@@ -55,34 +69,48 @@ export class RateLimiter {
 
   private async waitTurn(): Promise<void> {
     const waitMs = this.delayMs(this.now());
-    if (waitMs > 0) await this.sleep(waitMs);
-    const now = this.now();
-    for (const bucket of this.buckets) {
-      if (now >= bucket.resetAt) {
-        bucket.used = 0;
-        bucket.resetAt = now + bucket.periodMs;
-      }
-      bucket.used += 1;
+    if (waitMs > 0) {
+      this.onWait?.(waitMs);
+      await this.sleep(waitMs);
     }
+    const now = this.now();
+    this.prune(now);
+    this.hits.push(now);
   }
 
   private delayMs(now: number): number {
-    let waitMs = Math.max(0, this.retryAt - now);
-    for (const bucket of this.buckets) {
-      if (bucket.penaltyUntil > now) waitMs = Math.max(waitMs, bucket.penaltyUntil - now);
-      if (bucket.used >= bucket.limit) waitMs = Math.max(waitMs, bucket.resetAt - now);
+    this.prune(now);
+    let waitMs = Math.max(0, this.retryAt - now, this.penaltyUntil - now);
+    for (const rule of this.rules) {
+      const serverUsed = now - this.observedAt < rule.periodMs ? rule.used : 0;
+      const used = Math.max(this.hitsIn(now, rule.periodMs), serverUsed);
+      if (used < rule.limit) continue;
+      const oldest = this.oldestIn(now, rule.periodMs) ?? this.observedAt;
+      waitMs = Math.max(waitMs, oldest + rule.periodMs - now);
     }
-    return waitMs;
+    return Math.max(0, waitMs);
+  }
+
+  private prune(now: number) {
+    const longest = this.rules.reduce((max, rule) => Math.max(max, rule.periodMs), 0);
+    if (!longest) return;
+    this.hits = this.hits.filter((at) => now - at < longest);
+  }
+
+  private hitsIn(now: number, periodMs: number): number {
+    return this.hits.filter((at) => now - at < periodMs).length;
+  }
+
+  private oldestIn(now: number, periodMs: number): number | undefined {
+    return this.hits.find((at) => now - at < periodMs);
   }
 }
 
-interface Bucket {
+interface Rule {
   limit: number;
   periodMs: number;
-  penaltyMs: number;
   used: number;
-  resetAt: number;
-  penaltyUntil: number;
+  penaltyMs: number;
 }
 
 function lowerKeys(headers: Record<string, string>): Record<string, string> {

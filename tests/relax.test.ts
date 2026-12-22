@@ -14,9 +14,8 @@ const mods: ParsedMod[] = [1, 2, 3, 4].map((value) => ({
 describe("relaxation", () => {
   it("starts tight and then drops mods, floors, and item level", () => {
     const plans = buildRelaxPlans(mods);
-    expect(plans.length).toBeLessThanOrEqual(8);
+    expect(plans.length).toBeLessThanOrEqual(3);
     expect(plans[0]).toMatchObject({ modCount: 4, ratio: 0.9, useCorruption: true });
-    expect(plans.some((plan) => plan.ilvlDelta > plans[0].ilvlDelta)).toBe(true);
     const dropped = plans.find((plan) => plan.modCount < plans[0].modCount);
     expect(dropped).toBeTruthy();
     expect(plans.every((plan) => plan.ratio === 0 || plan.ratio >= 0.85)).toBe(true);

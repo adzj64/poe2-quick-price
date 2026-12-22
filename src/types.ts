@@ -83,7 +83,7 @@ export interface HttpResponse {
 export interface HttpClient {
   request(
     url: string,
-    init?: { method?: string; headers?: Record<string, string>; body?: string },
+    init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
   ): Promise<HttpResponse>;
 }
 
@@ -92,5 +92,5 @@ export const USER_AGENT = "QuickPrice/0.1 (contact: github.com/adzj64)";
 /** Enough comparable listings to call the match high confidence. */
 export const MIN_LISTINGS = 4;
 
-/** Search attempts, including the relaxed ones. One fetch follows the chosen search. */
-export const MAX_SEARCHES = 8;
+/** Search attempts per item, including the fallbacks. One fetch follows the chosen search. */
+export const MAX_SEARCHES = 3;

@@ -40,13 +40,11 @@ export function buildRelaxPlans(selected: RankedForRelax[]): RelaxPlan[] {
   if (count === 0) {
     drafts.push(plan(0, 0, 99, false, false, false));
   } else {
-    drafts.push(plan(count, 0.9, 5, true, true, false));
-    drafts.push(plan(count, 0.9, 99, false, false, false));
-    for (let keep = count - 1; keep >= minKeep; keep -= 1) {
-      drafts.push(plan(keep, 0.9, 99, false, false, false));
-    }
+    // One realistic search, then at most two fallbacks. Item level is left off
+    // so a tight ilvl window cannot burn the search budget.
+    drafts.push(plan(count, 0.9, 99, true, true, false));
+    if (minKeep < count) drafts.push(plan(minKeep, 0.9, 99, false, false, false));
     drafts.push(plan(minKeep, MIN_ROLL_RATIO, 99, false, false, false));
-    drafts.push(plan(minKeep, MIN_ROLL_RATIO, 99, false, false, true));
   }
   const unique: RelaxPlan[] = [];
   for (const step of drafts) {

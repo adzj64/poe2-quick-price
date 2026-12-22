@@ -3,7 +3,7 @@ import type { ParsedItem } from "./types";
 
 export type OverlayModel =
   | { kind: "idle" }
-  | { kind: "loading" }
+  | { kind: "loading"; note?: string }
   | { kind: "error"; message: string; item?: ParsedItem }
   | { kind: "quote"; quote: PriceQuote };
 
@@ -18,7 +18,7 @@ export function renderOverlay(
     model.kind === "idle"
       ? idleBody(hotkey)
       : model.kind === "loading"
-        ? `<div class="status loading"><p class="kicker">PRICING</p><p class="big">Checking the market…</p></div>`
+        ? `<div class="status loading"><p class="kicker">PRICING</p><p class="big">${esc(model.note || "Checking the market…")}</p></div>`
         : model.kind === "error"
           ? errorBody(model.message, model.item)
           : quoteBody(model.quote);

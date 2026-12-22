@@ -13,7 +13,8 @@ const app = document.querySelector("#app")!;
 const limiter = new RateLimiter();
 let league = localStorage.getItem(LEAGUE_KEY) ?? "";
 let http: HttpClient = fetchClient();
-let busy = false;
+let checkId = 0;
+let inflight: AbortController | null = null;
 let updateReady = false;
 let shown: OverlayModel = { kind: "idle" };
 let hotkeyLabel = "Ctrl+D";
@@ -67,19 +68,38 @@ async function note(line: string) {
   await invoke("app_log", { line });
 }
 
+async function logTradeWait(ms: number) {
+  if (!inTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("trade_log_line", { line: `rate-limit wait ${ms}ms` });
+}
+
 async function checkClipboard(text: string) {
-  if (busy) return;
-  busy = true;
+  inflight?.abort();
+  if (inTauri()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("cancel_http").catch(() => undefined);
+  }
+  const id = ++checkId;
+  const controller = new AbortController();
+  inflight = controller;
+  limiter.setWaitListener((ms) => {
+    if (id !== checkId || ms <= 1000) return;
+    const seconds = Math.max(1, Math.ceil(ms / 1000));
+    show({ kind: "loading", note: `Rate limited — waiting ${seconds}s…` });
+    void logTradeWait(ms);
+  });
   const item = parseItem(text);
   await note(item ? `parse ok ${item.rarity} ${item.name}` : "parse failed");
+  if (id !== checkId) return;
   show({ kind: "loading" });
   let result: PriceResult;
   try {
-    result = await priceCheck(text, league || undefined, http, limiter);
+    result = await priceCheck(text, league || undefined, http, limiter, controller.signal);
   } catch (error) {
     result = { ok: false, error: error instanceof Error ? error.message : String(error), mods: [] };
   }
-  busy = false;
+  if (id !== checkId || controller.signal.aborted || (!result.ok && result.error === "Price check cancelled.")) return;
   if (result.ok) {
     league = result.league;
     localStorage.setItem(LEAGUE_KEY, league);
@@ -100,15 +120,17 @@ async function installTauri() {
   const { invoke } = await import("@tauri-apps/api/core");
   const { listen } = await import("@tauri-apps/api/event");
   http = {
-    request: (url, init) =>
-      invoke("http_request", {
+    request: (url, init) => {
+      if (init?.signal?.aborted) return Promise.reject(new DOMException("Price check cancelled.", "AbortError"));
+      return invoke("http_request", {
         req: {
           url,
           method: init?.method ?? "GET",
           headers: init?.headers ?? {},
           body: init?.body ?? null,
         },
-      }),
+      });
+    },
   };
   await invoke("app_log", { line: "webview ready" });
   hotkeyLabel = (await invoke<string>("hotkey_label")) || hotkeyLabel;
