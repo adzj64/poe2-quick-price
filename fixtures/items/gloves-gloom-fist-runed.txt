@@ -1,0 +1,28 @@
+Item Class: Gloves
+Rarity: Rare
+Gloom Fist
+Engraved Bracers
+--------
+Quality: +20% (augmented)
+Evasion Rating: 167 (augmented)
+--------
+Requires: Level 61, 76 Dex
+--------
+Sockets: S
+--------
+Item Level: 77
+--------
++6% to all Elemental Resistances (rune)
+--------
+{ Prefix Modifier "Heavy" (Tier: 3) — Damage, Physical, Attack }
+Adds 9(8-10) to 16(14-18) Physical Damage to Attacks
+{ Prefix Modifier "Burning" (Tier: 2) — Damage, Fire, Attack }
+Adds 23(20-32) to 36(28-42) Fire Damage to Attacks
+{ Prefix Modifier "Bountiful" (Tier: 3) — Mana }
++88(70-89) to maximum Mana
+{ Suffix Modifier "of Acclaim" (Tier: 1) — Attack, Speed }
+15(13-16)% increased Attack Speed
+{ Suffix Modifier "of the Furnace" (Tier: 3) — Elemental, Fire, Resistance }
++34(30-36)% to Fire Resistance
+{ Suffix Modifier "of the Ice" (Tier: 4) — Elemental, Cold, Resistance }
++28(24-29)% to Cold Resistance

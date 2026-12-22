@@ -57,7 +57,7 @@ describe("gloom fist gloves", () => {
     const guards = selected.filter((mod) => mod.protected).length;
     expect(guards).toBeGreaterThanOrEqual(2);
     for (const plan of plans) expect(plan.modCount).toBeGreaterThanOrEqual(guards);
-    expect(plans.some((plan) => plan.ratio === 0.7 && plan.modCount === selected.length)).toBe(true);
+    expect(plans.every((plan) => plan.ratio === 0 || plan.ratio >= 0.85)).toBe(true);
     const first = buildTradeQuery(item, plans[0], selected, catalog);
     const ids = first.mods.map((mod) => mod.statId);
     expect(ids).toContain("explicit.stat_210067635");
@@ -68,6 +68,43 @@ describe("gloom fist gloves", () => {
     const fire = first.mods.find((mod) => mod.statId === "explicit.stat_1573130764");
     expect(attack?.min).toBeGreaterThanOrEqual(13);
     expect(fire?.min).toBeGreaterThanOrEqual(26);
+  });
+
+  it("keeps total res, attack speed, and fire on the runed Gloom Fist and never strips it to 11% and 17", () => {
+    const runed = read("gloves-gloom-fist-runed.txt");
+    const picked = selectMods(runed);
+    expect(runed.evasion).toBe(167);
+    expect(runed.mods.some((mod) => mod.kind === "rune" && /all Elemental Resistances/.test(mod.pattern))).toBe(true);
+    const resist = picked.find((mod) => /total elemental resistance/i.test(mod.pattern));
+    expect(resist?.values).toEqual([80]);
+    expect(resist?.protected).toBe(true);
+    expect(picked.some((mod) => /maximum Mana/i.test(mod.pattern))).toBe(false);
+    expect(picked.some((mod) => /physical damage to attacks/i.test(mod.pattern))).toBe(false);
+
+    const plans = buildRelaxPlans(picked);
+    for (const plan of plans) {
+      const query = buildTradeQuery(runed, plan, picked, catalog);
+      const body = query.body as {
+        query: {
+          type?: string;
+          filters?: { type_filters?: { filters?: { category?: { option?: string } } } };
+          stats: { filters: { id: string; value: { min: number } }[] }[];
+        };
+      };
+      expect(body.query.type).toBeUndefined();
+      expect(body.query.filters?.type_filters?.filters?.category?.option).toBe("armour.gloves");
+      const attack = query.mods.find((mod) => /attack speed/i.test(mod.pattern));
+      const fire = query.mods.find((mod) => /fire damage to attacks/i.test(mod.pattern));
+      const total = query.mods.find((mod) => /total elemental resistance/i.test(mod.pattern));
+      expect(total?.statId).toBe("pseudo.pseudo_total_elemental_resistance");
+      expect(attack?.min).toBeGreaterThanOrEqual(13);
+      expect(fire?.min).toBeGreaterThanOrEqual(25);
+      expect(attack?.min === 11 && fire?.min === 17 && !total).toBe(false);
+    }
+    const first = buildTradeQuery(runed, plans[0], picked, catalog);
+    expect(first.mods.find((mod) => /attack speed/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(14);
+    expect(first.mods.find((mod) => /fire damage to attacks/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(26);
+    expect(first.mods.find((mod) => /total elemental resistance/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(72);
   });
 
   it("prices a 7/12/12/15 divine set inside the 5 to 10 divine band", () => {
@@ -98,7 +135,7 @@ describe("gloom fist gloves", () => {
           const filters = body.query.stats[0].filters.length;
           if (searches === 1) {
             expect(filters).toBeGreaterThanOrEqual(3);
-            return { status: 200, headers: {}, body: JSON.stringify({ id: "tight", total: 2, result: ["a", "b"] }) };
+            return { status: 200, headers: {}, body: JSON.stringify({ id: "tight", total: 3, result: ["a", "b", "c"] }) };
           }
           return { status: 200, headers: {}, body: JSON.stringify({ id: "wide", total: 800, result: ["c"] }) };
         }
@@ -108,6 +145,7 @@ describe("gloom fist gloves", () => {
           body: JSON.stringify({
             result: [
               { listing: { price: { amount: 7, currency: "divine" } } },
+              { listing: { price: { amount: 12, currency: "divine" } } },
               { listing: { price: { amount: 12, currency: "divine" } } },
             ],
           }),
@@ -126,28 +164,39 @@ describe("gloom fist gloves", () => {
     expect(searches).toBe(1);
     expect(found.confidence).toBe("low");
     expect(found.queryId).toBe("tight");
-    expect(found.listings.map((listing) => listing.amount)).toEqual([7, 12]);
+    expect(found.listings.map((listing) => listing.amount)).toEqual([7, 12, 12]);
   });
 
-  it("keeps lowering, then drops filler, and still prices attack speed plus fire when the strict searches are empty", async () => {
+  it("drops evasion before total res, and prices the first search that still has the resist", async () => {
     let searches = 0;
+    const seen: { ids: string[]; evasion: boolean }[] = [];
     const http: HttpClient = {
       async request(url, init) {
         if (!url.includes("/search/")) {
           return {
             status: 200,
             headers: {},
-            body: JSON.stringify({ result: [{ listing: { price: { amount: 6, currency: "divine" } } }] }),
+            body: JSON.stringify({
+              result: [
+                { listing: { price: { amount: 12, currency: "divine" } } },
+                { listing: { price: { amount: 42, currency: "divine" } } },
+                { listing: { price: { amount: 100, currency: "divine" } } },
+              ],
+            }),
           };
         }
         searches += 1;
-        const body = JSON.parse(init?.body ?? "{}") as { query: { stats: { filters: { id: string }[] }[] } };
+        const body = JSON.parse(init?.body ?? "{}") as {
+          query: { stats: { filters: { id: string }[] }[]; filters?: { equipment_filters?: { filters?: { ev?: unknown } } } };
+        };
         const ids = body.query.stats[0].filters.map((filter) => filter.id);
-        const strict = ids.some((id) => id.includes("pseudo"));
+        const evasion = Boolean(body.query.filters?.equipment_filters?.filters?.ev);
+        seen.push({ ids, evasion });
+        const tight = evasion || ids.some((id) => id.includes("pseudo")) === false;
         return {
           status: 200,
           headers: {},
-          body: JSON.stringify(strict ? { id: "none", total: 0, result: [] } : { id: "attack", total: 4, result: ["a"] }),
+          body: JSON.stringify(tight ? { id: "none", total: 0, result: [] } : { id: "resists", total: 3, result: ["a", "b", "c"] }),
         };
       },
     };
@@ -161,12 +210,17 @@ describe("gloom fist gloves", () => {
       catalog,
     });
     expect(searches).toBeGreaterThan(1);
-    expect(found.queryId).toBe("attack");
-    expect(found.confidence).toBe("low");
+    expect(found.queryId).toBe("resists");
+    expect(seen.some((step) => step.evasion)).toBe(true);
+    expect(seen.at(-1)?.evasion).toBe(false);
     const ids = found.mods.map((mod) => mod.statId);
     expect(ids).toContain("explicit.stat_210067635");
     expect(ids).toContain("explicit.stat_1573130764");
-    expect(ids.some((id) => id?.includes("pseudo"))).toBe(false);
+    expect(ids).toContain("pseudo.pseudo_total_elemental_resistance");
+    const attack = found.mods.find((mod) => mod.statId === "explicit.stat_210067635");
+    const fire = found.mods.find((mod) => mod.statId === "explicit.stat_1573130764");
+    expect(attack?.min).toBeGreaterThanOrEqual(13);
+    expect(fire?.min).toBeGreaterThanOrEqual(26);
   });
 });
 

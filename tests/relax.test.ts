@@ -16,9 +16,10 @@ describe("relaxation", () => {
     const plans = buildRelaxPlans(mods);
     expect(plans.length).toBeLessThanOrEqual(8);
     expect(plans[0]).toMatchObject({ modCount: 4, ratio: 0.9, useCorruption: true });
-    expect(plans[1].ratio).toBeLessThan(plans[0].ratio);
+    expect(plans.some((plan) => plan.ilvlDelta > plans[0].ilvlDelta)).toBe(true);
     const dropped = plans.find((plan) => plan.modCount < plans[0].modCount);
     expect(dropped).toBeTruthy();
+    expect(plans.every((plan) => plan.ratio === 0 || plan.ratio >= 0.85)).toBe(true);
     expect(plans[plans.length - 1].modCount).toBe(1);
     expect(plans.every((plan) => plan.modCount >= 1)).toBe(true);
   });
@@ -31,7 +32,7 @@ describe("relaxation", () => {
 
   it("does not repeat an identical step when the item has fewer mods", () => {
     const plans = buildRelaxPlans(mods.slice(0, 2));
-    const keys = plans.map((plan) => `${plan.modCount}:${plan.ratio}:${plan.ilvlDelta}`);
+    const keys = plans.map((plan) => `${plan.modCount}:${plan.ratio}:${plan.ilvlDelta}:${plan.useAltStats}`);
     expect(new Set(keys).size).toBe(keys.length);
     expect(plans[0].modCount).toBe(2);
   });

@@ -28,9 +28,11 @@ export function buildTradeQuery(
   const filters = [];
   const equipment: Record<string, unknown> = {};
   for (const mod of chosen) {
-    const rolled = mod.values[0] ?? 0;
+    const rolled = searchedRoll(mod);
     // Granted skill levels and +level of skills are exact. Scaling 18 down to 16 prices the wrong roll.
-    const min = keepsExactLevel(mod) ? Math.round(rolled) : scaledMin(rolled, plan.ratio);
+    let min = keepsExactLevel(mod) ? Math.round(rolled) : scaledMin(rolled, plan.ratio);
+    // Added damage is filtered on the average of the two rolls, same as the trade site.
+    if (isAddedDamage(mod)) min = Math.floor(min);
     if (min <= 0) continue;
     if (mod.pattern === "equipment.ev" || mod.pattern === "equipment.ar" || mod.pattern === "equipment.es") {
       const id = mod.pattern.split(".")[1];
@@ -52,12 +54,18 @@ export function buildTradeQuery(
   };
 
   if (item.rarity === "Unique" && item.name) query.name = item.name;
-  const type = tradeType(item);
+  // A rare is priced against the slot, the way a buyer searches. Locking the base
+  // (Engraved Bracers) hid the glove listings that still had the same mods.
+  const type = item.rarity === "Unique" ? tradeType(item) : undefined;
   if (type) query.type = type;
 
   const typeFilters: Record<string, unknown> = {};
   if (["Normal", "Magic", "Rare", "Unique"].includes(item.rarity)) {
     typeFilters.rarity = { option: item.rarity.toLowerCase() };
+  }
+  if (item.rarity !== "Unique") {
+    const category = tradeCategory(item.itemClass);
+    if (category) typeFilters.category = { option: category };
   }
   if (item.itemLevel && plan.ilvlDelta < 50) {
     typeFilters.ilvl = { min: Math.max(1, item.itemLevel - plan.ilvlDelta) };
@@ -89,8 +97,51 @@ function keepsExactLevel(mod: ParsedMod): boolean {
   return mod.kind === "skill" || /grants skill:/i.test(mod.pattern) || /level of all/i.test(mod.pattern);
 }
 
+function isAddedDamage(mod: ParsedMod): boolean {
+  return /^adds # to #/i.test(mod.pattern) && mod.values.length >= 2;
+}
+
+/** Added-damage lines are searched on the average roll. Other lines use the first value. */
+function searchedRoll(mod: ParsedMod): number {
+  if (isAddedDamage(mod)) return (mod.values[0] + mod.values[1]) / 2;
+  return mod.values[0] ?? 0;
+}
+
 function tradeType(item: ParsedItem): string | undefined {
   if (item.itemClass.toLowerCase().includes("waystone")) return "Waystone";
   const base = item.baseType.trim();
   return base || undefined;
+}
+
+/** PoE 2 trade category ids, from `/api/trade2/data/filters`. */
+export function tradeCategory(itemClass: string): string | undefined {
+  const name = itemClass.toLowerCase();
+  if (name.includes("glove")) return "armour.gloves";
+  if (name.includes("boot")) return "armour.boots";
+  if (name.includes("helmet")) return "armour.helmet";
+  if (name.includes("body")) return "armour.chest";
+  if (name.includes("quiver")) return "armour.quiver";
+  if (name.includes("focus") || name.includes("foci")) return "armour.focus";
+  if (name.includes("buckler")) return "armour.buckler";
+  if (name.includes("shield")) return "armour.shield";
+  if (name.includes("ring")) return "accessory.ring";
+  if (name.includes("amulet")) return "accessory.amulet";
+  if (name.includes("belt")) return "accessory.belt";
+  if (name.includes("jewel")) return "jewel";
+  if (name.includes("waystone")) return "map.waystone";
+  if (name.includes("crossbow")) return "weapon.crossbow";
+  if (name.includes("bow")) return "weapon.bow";
+  if (name.includes("quarterstaff") || name.includes("warstaff")) return "weapon.warstaff";
+  if (name.includes("wand")) return "weapon.wand";
+  if (name.includes("sceptre")) return "weapon.sceptre";
+  if (name.includes("staff")) return "weapon.staff";
+  if (name.includes("claw")) return "weapon.claw";
+  if (name.includes("dagger")) return "weapon.dagger";
+  if (name.includes("spear")) return "weapon.spear";
+  if (name.includes("flail")) return "weapon.flail";
+  if (name.includes("talisman")) return "weapon.talisman";
+  if (name.includes("sword")) return name.includes("two") ? "weapon.twosword" : "weapon.onesword";
+  if (name.includes("axe")) return name.includes("two") ? "weapon.twoaxe" : "weapon.oneaxe";
+  if (name.includes("mace")) return name.includes("two") ? "weapon.twomace" : "weapon.onemace";
+  return undefined;
 }

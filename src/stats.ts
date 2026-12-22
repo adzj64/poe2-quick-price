@@ -61,18 +61,17 @@ export function normalizeStatText(text: string): string {
     .trim();
 }
 
-/** The other trade id for the same line: global instead of local, or a desecrated/crafted twin. */
+/** The other trade id for the same line: global instead of local, or local instead of global. */
 export function altStat(stat: StatEntry, pattern: string, catalog: StatEntry[]): StatEntry | undefined {
   const wanted = normalizeStatText(pattern);
   const twins = catalog.filter((entry) => {
-    if (entry.id === stat.id) return false;
+    if (entry.id === stat.id || entry.group !== stat.group) return false;
     return normalizeStatText(stripLocal(entry.text)) === wanted || normalizeStatText(entry.text) === wanted;
   });
   if (/\(local\)/i.test(stat.text)) {
-    const global = twins.find((entry) => entry.group === stat.group && !/\(local\)/i.test(entry.text));
-    if (global) return global;
+    return twins.find((entry) => !/\(local\)/i.test(entry.text));
   }
-  return twins.find((entry) => entry.group === "desecrated") ?? twins.find((entry) => entry.group === "crafted");
+  return twins.find((entry) => /\(local\)/i.test(entry.text));
 }
 
 function preferLocal(category: Category, pattern: string): boolean {

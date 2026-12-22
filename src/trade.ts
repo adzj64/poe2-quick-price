@@ -89,6 +89,9 @@ export async function loadStatCatalog(http: HttpClient, limiter: RateLimiter): P
   return entries;
 }
 
+/** Three real listings are enough to price. Do not keep loosening past that. */
+export const ENOUGH_LISTINGS = 3;
+
 export async function searchItem(options: {
   item: ParsedItem;
   selected: ParsedMod[];
@@ -99,6 +102,8 @@ export async function searchItem(options: {
   catalog: StatEntry[];
 }): Promise<TradeSearch> {
   const plans = buildRelaxPlans(options.selected);
+  let fallback: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number; confidence: "high" | "low" } | null =
+    null;
 
   for (let index = 0; index < plans.length; index++) {
     const plan = plans[index];
@@ -108,9 +113,12 @@ export async function searchItem(options: {
     const total = payload.total ?? payload.result?.length ?? 0;
     if (payload.error || total <= 0) continue;
     const droppedAnchor = options.selected.slice(plan.modCount).some((mod) => mod.anchor) || plan.useAltStats;
-    const confidence = !droppedAnchor && total >= MIN_LISTINGS ? "high" : "low";
-    return await finishSearch({ index, mods: built.mods, payload, total }, options, confidence);
+    const confidence: "high" | "low" = !droppedAnchor && total >= MIN_LISTINGS ? "high" : "low";
+    const step = { index, mods: built.mods, payload, total, confidence };
+    if (total >= ENOUGH_LISTINGS) return await finishSearch(step, options, confidence);
+    if (!fallback) fallback = step;
   }
+  if (fallback) return await finishSearch(fallback, options, fallback.confidence);
   throw new TradeError("No comparable listings.", 0, "");
 }
 

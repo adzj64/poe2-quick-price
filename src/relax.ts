@@ -24,9 +24,12 @@ export interface RelaxPlan {
  * Tight search first, then drop the least valuable mod, lower the floors,
  * and widen item level. Capped so one hotkey cannot fan out into a scrape.
  */
+/** Rolls stay inside this floor. 15% attack speed becomes 14%, then 13%, not 11%. */
+export const MIN_ROLL_RATIO = 0.85;
+
 /**
- * Lower minimums first, then drop the lowest-ranked filler.
- * Anchor mods (attack speed, a real flat-damage roll, a big resist total, life)
+ * Drop item level and filler first. Tier 1 and tier 2 rolls stay at 85–90%.
+ * Protected mods (attack speed, a real flat-damage roll, a big resist total)
  * stay in every plan. An empty plan is only for an item with no mods.
  */
 export function buildRelaxPlans(selected: RankedForRelax[]): RelaxPlan[] {
@@ -38,12 +41,12 @@ export function buildRelaxPlans(selected: RankedForRelax[]): RelaxPlan[] {
     drafts.push(plan(0, 0, 99, false, false, false));
   } else {
     drafts.push(plan(count, 0.9, 5, true, true, false));
-    drafts.push(plan(count, 0.8, 12, true, false, false));
-    drafts.push(plan(count, 0.7, 99, false, false, false));
+    drafts.push(plan(count, 0.9, 99, false, false, false));
     for (let keep = count - 1; keep >= minKeep; keep -= 1) {
-      drafts.push(plan(keep, 0.8, 99, false, false, false));
+      drafts.push(plan(keep, 0.9, 99, false, false, false));
     }
-    drafts.push(plan(minKeep, 0.75, 99, false, false, true));
+    drafts.push(plan(minKeep, MIN_ROLL_RATIO, 99, false, false, false));
+    drafts.push(plan(minKeep, MIN_ROLL_RATIO, 99, false, false, true));
   }
   const unique: RelaxPlan[] = [];
   for (const step of drafts) {

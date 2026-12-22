@@ -25,7 +25,7 @@ export interface ParsedMod {
   text: string;
   /** Same line with numbers replaced by `#`, matching trade stat text. */
   pattern: string;
-  /** Rolled numbers, in order. The first is what the trade filter uses. */
+  /** Rolled numbers, in order. Added damage is searched on the average of the pair. */
   values: number[];
   kind: ModKind;
   /** Advanced-copy tier, 1 being the best. Absent on a plain Ctrl+C line. */

@@ -121,7 +121,7 @@ Item Level: 80
     expect(level?.values).toEqual([5]);
     const plans = buildRelaxPlans(selected);
     expect(plans.every((plan) => plan.modCount >= selected.filter((mod) => mod.protected).length)).toBe(true);
-    const loose = plans.find((plan) => plan.ratio === 0.7)!;
+    const loose = plans.find((plan) => plan.ratio > 0 && plan.ratio < 0.9)!;
     const query = buildTradeQuery(item, loose, selected, catalog);
     const skill = query.mods.find((mod) => /level of all/i.test(mod.pattern));
     expect(skill?.statId).toBe("explicit.stat_1545858329");

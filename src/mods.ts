@@ -118,6 +118,8 @@ function isProtected(slot: string, pattern: string, mod: ParsedMod, score: numbe
   if (pattern === "# to maximum life" && (slot === "body" || slot === "helmet" || slot === "boots" || slot === "belt")) {
     return (mod.values[0] ?? 0) >= 60;
   }
+  // A real resist total is what the buyer is paying for. Drop evasion or item level first.
+  if (/total elemental resistance/.test(pattern)) return (mod.values[0] ?? 0) >= 55;
   if ((pattern === "# to evasion rating" || pattern === "# to armour" || pattern === "# to maximum energy shield") && slot === "jewellery") {
     return (mod.values[0] ?? 0) >= 50;
   }
@@ -178,9 +180,11 @@ function demoteWeakerDamage(mods: RankedMod[]): RankedMod[] {
 
 function withPseudos(mods: ParsedMod[]): ParsedMod[] {
   let next = mods;
-  const elemental = next.filter(isElementalResist);
+  // Trade's total elemental resistance includes implicits, explicit lines, and socketed runes.
+  // +1% to all elemental resistances is +3% on that total.
+  const elemental = next.filter(isTotalResistSource);
   if (elemental.length >= 2) {
-    const total = elemental.reduce((sum, mod) => sum + (mod.values[0] ?? 0), 0);
+    const total = elemental.reduce((sum, mod) => sum + elementalContribution(mod), 0);
     const pseudo: ParsedMod = {
       text: `${total}% total Elemental Resistance`,
       pattern: "+#% total Elemental Resistance",
@@ -193,7 +197,7 @@ function withPseudos(mods: ParsedMod[]): ParsedMod[] {
     const drop = new Set(elemental);
     next = [...next.filter((mod) => !drop.has(mod)), pseudo];
   }
-  const allRes = next.filter((mod) => /#% to all elemental resistances$/i.test(mod.pattern));
+  const allRes = next.filter(isAllElementalResist);
   if (allRes.length >= 2) {
     const total = allRes.reduce((sum, mod) => sum + (mod.values[0] ?? 0), 0);
     const pseudo: ParsedMod = {
@@ -218,6 +222,19 @@ function isElementalResist(mod: ParsedMod): boolean {
     !pattern.includes("maximum") &&
     !pattern.includes("chaos")
   );
+}
+
+function isAllElementalResist(mod: ParsedMod): boolean {
+  return /#% to all elemental resistances$/i.test(mod.pattern);
+}
+
+function isTotalResistSource(mod: ParsedMod): boolean {
+  return isElementalResist(mod) || isAllElementalResist(mod);
+}
+
+function elementalContribution(mod: ParsedMod): number {
+  const value = mod.values[0] ?? 0;
+  return isAllElementalResist(mod) ? value * 3 : value;
 }
 
 function defenceMods(item: ScoreItem): RankedMod[] {
