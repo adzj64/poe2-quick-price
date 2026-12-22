@@ -31,6 +31,7 @@ function render() {
     ${extra ? `<div class="muted">and ${extra} more</div>` : ""}
     <div class="actions">
       <button type="button" id="rescan">Rescan tab</button>
+      <button type="button" id="hide">Hide</button>
       <select id="tab">${options}</select>
     </div>
     ${status ? `<p class="status">${status}</p>` : ""}
@@ -38,9 +39,17 @@ function render() {
   document.querySelector("#rescan")?.addEventListener("click", () => {
     void rescan();
   });
+  document.querySelector("#hide")?.addEventListener("click", () => {
+    void hidePanel();
+  });
   document.querySelector("#tab")?.addEventListener("change", (event) => {
     tabId = (event.target as HTMLSelectElement).value;
   });
+}
+
+async function hidePanel() {
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("hide_stash_overlay");
 }
 
 async function rescan() {

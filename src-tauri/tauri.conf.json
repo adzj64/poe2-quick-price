@@ -53,6 +53,17 @@
         "resizable": false,
         "shadow": false,
         "focus": false
+      },
+      {
+        "label": "settings",
+        "title": "QUICK PRICE Settings",
+        "url": "settings.html",
+        "width": 420,
+        "height": 640,
+        "visible": false,
+        "decorations": true,
+        "alwaysOnTop": true,
+        "resizable": false
       }
     ],
     "security": {

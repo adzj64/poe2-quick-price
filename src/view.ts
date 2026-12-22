@@ -5,7 +5,7 @@ import type { ParsedItem } from "./types";
 export type OverlayModel =
   | { kind: "idle" }
   | { kind: "loading"; note?: string }
-  | { kind: "error"; message: string; item?: ParsedItem }
+  | { kind: "error"; message: string; item?: ParsedItem; mods?: PriceQuote["mods"]; tradeUrl?: string }
   | { kind: "quote"; quote: PriceQuote };
 
 export function renderOverlay(
@@ -21,7 +21,7 @@ export function renderOverlay(
       : model.kind === "loading"
         ? `<div class="status loading"><p class="kicker">PRICING</p><p class="big">${esc(model.note || "Checking the market…")}</p></div>`
         : model.kind === "error"
-          ? errorBody(model.message, model.item)
+          ? errorBody(model.message, model.item, model.mods, model.tradeUrl)
           : quoteBody(model.quote);
   const update = updateReady
     ? `<button class="update" type="button" id="install-update">Update ready. Restart to install.</button>`
@@ -32,6 +32,7 @@ export function renderOverlay(
       <div class="brand">QUICK PRICE</div>
       <button class="hotkey" type="button" id="bind-hotkey" title="Bind key">${esc(hotkey)}</button>
       <div class="league">${esc(league || "League")}</div>
+      <button class="hotkey" type="button" id="open-settings" title="Settings">Settings</button>
       <button class="close" type="button" id="close" aria-label="Close">×</button>
     </header>
     ${update}
@@ -50,9 +51,13 @@ function idleBody(hotkey: string): string {
     <p class="status">No memory reading. One copy keystroke per press, and only while Path of Exile is focused.</p>`;
 }
 
-function errorBody(message: string, item?: ParsedItem): string {
+function errorBody(message: string, item?: ParsedItem, mods?: PriceQuote["mods"], tradeUrl?: string): string {
   const title = item ? `<div class="item"><div class="name">${esc(item.name)}</div><div class="meta">${esc(item.baseType)} · ${esc(item.rarity)}</div></div>` : "";
-  return `${title}<p class="status error">${esc(message)}</p>`;
+  const filters = mods?.length
+    ? `<ul class="mods">${mods.map((mod) => `<li><b>${esc(modFloor(mod))}</b> ${esc(mod.text)}</li>`).join("")}</ul>`
+    : "";
+  const link = tradeUrl ? `<footer><a id="open-trade" href="${esc(tradeUrl)}">Open trade</a></footer>` : "";
+  return `${title}<p class="status error">${esc(message)}</p>${filters}${link}`;
 }
 
 function quoteBody(quote: PriceQuote): string {

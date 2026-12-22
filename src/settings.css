@@ -1,0 +1,54 @@
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", Candara, sans-serif;
+  color: #f4ead4;
+  background: #16110c;
+}
+
+body {
+  margin: 0;
+  padding: 16px;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 16px;
+  letter-spacing: 0.08em;
+}
+
+section {
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid #3d2e18;
+  border-radius: 8px;
+  background: #1d160f;
+}
+
+h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #e7c98a;
+}
+
+button,
+select {
+  font: inherit;
+  color: #f4ead4;
+  background: #3a2a14;
+  border: 1px solid #c6a15a;
+  border-radius: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.muted {
+  color: #b7a48a;
+  font-size: 12px;
+}

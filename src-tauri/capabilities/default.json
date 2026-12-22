@@ -1,7 +1,7 @@
 {
   "identifier": "default",
   "description": "Clipboard read, hotkey, and a window near the cursor. No input is sent to the game.",
-  "windows": ["overlay", "badges", "stash"],
+  "windows": ["overlay", "badges", "stash", "settings"],
   "permissions": [
     "core:default",
     "core:window:allow-show",

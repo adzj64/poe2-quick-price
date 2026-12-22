@@ -26,6 +26,11 @@ export type ScoreItem = {
  * The best added-damage line is kept; a much smaller second line is not.
  */
 export function selectMods(item: ScoreItem): RankedMod[] {
+  return rankMods(item).slice(0, 8);
+}
+
+/** Every mod worth searching, before the search cap. */
+export function rankMods(item: ScoreItem): RankedMod[] {
   // A socketed rune is not a unique roll. Pricing the unique on that rune skews the comps.
   const rolls = item.rarity === "Unique" ? item.mods.filter((mod) => mod.kind !== "rune") : item.mods;
   const prepared = withPseudos(rolls);
@@ -35,7 +40,7 @@ export function selectMods(item: ScoreItem): RankedMod[] {
   ranked = demoteWeakerDamage(ranked);
   ranked.push(...defenceMods(item));
   ranked.sort((a, b) => Number(b.protected) - Number(a.protected) || b.score - a.score);
-  return ranked.slice(0, 6);
+  return ranked;
 }
 
 export function scoreMod(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMod): number {
@@ -67,8 +72,11 @@ function scoreOne(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMo
     const weight = slot === "gloves" || slot === "weapon" || slot === "quiver" ? 100 : slot === "jewellery" ? 78 : 40;
     score = Math.max(score, weight);
   }
-  if (has("adds # to #") && (has("attack") || slot === "weapon" || slot === "gloves" || slot === "quiver")) {
+  if (has("adds # to #") && (has("attack") || slot === "weapon" || slot === "gloves" || slot === "quiver" || slot === "jewellery")) {
     score = Math.max(score, addedDamageScore(mod, slot));
+  }
+  if (has("leech") && (has("as mana") || has("as life")) && !has("against")) {
+    score = Math.max(score, slot === "jewellery" || slot === "gloves" || slot === "weapon" || slot === "quiver" ? 94 : 64);
   }
   if (has("critical hit chance") && (slot === "weapon" || slot === "jewellery" || slot === "quiver")) {
     score = Math.max(score, 84);
@@ -106,7 +114,8 @@ function isProtected(slot: string, pattern: string, mod: ParsedMod, score: numbe
   if (mod.kind === "desecrated" || mod.kind === "crafted") return true;
   if (mod.kind === "skill" || /^grants skill:/i.test(pattern)) return true;
   if (/^#% increased attack speed$/.test(pattern)) return slot === "gloves" || slot === "weapon" || slot === "quiver" || slot === "jewel";
-  if (/^adds # to # .*damage to attacks$/.test(pattern) && score >= 80) return true;
+  if (/^adds # to # .*damage to attacks$/.test(pattern) && score >= 70) return true;
+  if (/leech #% of physical attack damage as (mana|life)$/.test(pattern) && (mod.tier ?? 3) <= 2) return true;
   if (/^# to level of all /.test(pattern)) return true;
   if (pattern === "#% increased movement speed" && slot === "boots") return true;
   if (pattern === "#% increased critical hit chance for attacks" || pattern === "#% increased critical hit chance for spells") {
@@ -160,19 +169,25 @@ function totalResScore(total: number): number {
 
 function addedDamageScore(mod: ParsedMod, slot: string): number {
   const average = mod.values.reduce((sum, value) => sum + value, 0) / Math.max(1, mod.values.length);
-  let score = average >= 24 ? 96 : average >= 16 ? 86 : average >= 10 ? 68 : 42;
-  if (slot !== "gloves" && slot !== "weapon" && slot !== "quiver") score -= 20;
+  const score = average >= 24 ? 96 : average >= 16 ? 86 : average >= 10 ? 68 : 42;
+  if (slot !== "gloves" && slot !== "weapon" && slot !== "quiver" && slot !== "jewellery") return score - 20;
   return score;
 }
 
-/** A second, much smaller added-damage line is filler next to a real one. */
+/**
+ * One flat damage line can be filler beside a much larger one.
+ * Two or more attack flats are the item, including a smaller physical roll
+ * next to fire and lightning, so they stay together.
+ */
 function demoteWeakerDamage(mods: RankedMod[]): RankedMod[] {
   const attacks = mods.filter((mod) => /adds # to #/i.test(mod.pattern) && /damage/i.test(mod.pattern));
-  if (attacks.length < 2) return mods;
+  if (attacks.length !== 2) return mods;
   const best = Math.max(...attacks.map((mod) => mod.score));
   return mods
     .map((mod) => {
       if (!attacks.includes(mod) || mod.score >= best * 0.65) return mod;
+      const average = mod.values.reduce((sum, value) => sum + value, 0) / Math.max(1, mod.values.length);
+      if (average >= 8) return mod;
       return { ...mod, score: 30, anchor: false, protected: false };
     })
     .filter((mod) => mod.score >= MIN_SCORE);

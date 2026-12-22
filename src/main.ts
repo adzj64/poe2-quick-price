@@ -27,6 +27,9 @@ function show(model: OverlayModel) {
   document.querySelector("#bind-hotkey")?.addEventListener("click", () => {
     void beginCapture();
   });
+  document.querySelector("#open-settings")?.addEventListener("click", () => {
+    void openSettings();
+  });
   document.querySelector("#install-update")?.addEventListener("click", () => {
     void installUpdate();
   });
@@ -36,6 +39,12 @@ function show(model: OverlayModel) {
     const href = link.href;
     void openExternal(href);
   });
+}
+
+async function openSettings() {
+  if (!inTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("open_settings");
 }
 
 async function installUpdate() {
@@ -108,7 +117,7 @@ async function checkClipboard(text: string) {
   } else {
     if (result.league) league = result.league;
     await note(`price failed ${result.error}`);
-    show({ kind: "error", message: result.error, item: result.item });
+    show({ kind: "error", message: result.error, item: result.item, mods: result.mods, tradeUrl: result.tradeUrl });
   }
 }
 
@@ -154,6 +163,12 @@ async function installTauri() {
   await listen<string>("hotkey-changed", (event) => {
     hotkeyLabel = event.payload || hotkeyLabel;
     if (!capturing) show(shown);
+  });
+  await listen<string>("league-changed", (event) => {
+    if (!event.payload) return;
+    league = event.payload;
+    localStorage.setItem(LEAGUE_KEY, league);
+    show(shown);
   });
   await listen("bind-start", () => {
     capturing = true;

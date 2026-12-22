@@ -17,6 +17,7 @@ export default defineConfig({
         main: "index.html",
         badges: "badges.html",
         stash: "stash.html",
+        settings: "settings.html",
       },
     },
   },

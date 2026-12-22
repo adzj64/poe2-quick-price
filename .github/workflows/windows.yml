@@ -25,6 +25,11 @@ jobs:
 
       - run: npm ci
 
+      - run: npm test
+
+      - name: Probe live Gloom Fist and Skull Finger searches
+        run: npx tsx scripts/trade-probe.ts
+
       - name: Require the updater signing key
         shell: pwsh
         env:
@@ -61,6 +66,7 @@ jobs:
             docs/windows-smoke.png
             docs/windows-smoke-app.log
             docs/windows-trade-status.txt
+            docs/trade-probe.json
 
       - name: Write latest.json
         shell: pwsh

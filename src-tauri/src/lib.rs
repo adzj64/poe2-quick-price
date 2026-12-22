@@ -7,7 +7,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -22,12 +22,16 @@ static UPDATE_ITEM: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>> = Mutex::ne
 static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     hotkey: String::new(),
     paused: false,
+    league: String::new(),
+    stash_overlay: false,
 });
 static HOTKEY_CHECKS: Mutex<Vec<(String, CheckMenuItem<tauri::Wry>)>> = Mutex::new(Vec::new());
 static PAUSE_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
+static STASH_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static BOUND_VK: AtomicU16 = AtomicU16::new(0);
 static STASH_ON: AtomicBool = AtomicBool::new(false);
+static STASH_HIDDEN: AtomicBool = AtomicBool::new(false);
 const STASH_HOTKEY: &str = "Ctrl+Shift+S";
 
 const HOTKEY_PRESETS: [&str; 7] = ["Ctrl+D", "Ctrl+Shift+D", "Alt+D", "Ctrl+E", "F2", "Mouse4", "Mouse5"];
@@ -36,6 +40,10 @@ const HOTKEY_PRESETS: [&str; 7] = ["Ctrl+D", "Ctrl+Shift+D", "Alt+D", "Ctrl+E", 
 struct Settings {
     hotkey: String,
     paused: bool,
+    #[serde(default)]
+    league: String,
+    #[serde(default)]
+    stash_overlay: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +51,8 @@ impl Default for Settings {
         Self {
             hotkey: "Ctrl+D".into(),
             paused: false,
+            league: String::new(),
+            stash_overlay: false,
         }
     }
 }
@@ -526,6 +536,11 @@ fn refresh_tray(app: &tauri::AppHandle) {
             let _ = item.set_text(if settings.paused { "Resume hotkey" } else { "Pause hotkey" });
         }
     }
+    if let Ok(slot) = STASH_ITEM.lock() {
+        if let Some(item) = slot.as_ref() {
+            let _ = item.set_text(stash_menu_label());
+        }
+    }
     let _ = app.emit("hotkey-changed", hotkey_caption(&settings));
 }
 
@@ -539,17 +554,53 @@ fn register_stash_hotkey(app: &tauri::AppHandle) {
     }
 }
 
+fn stash_menu_label() -> &'static str {
+    if STASH_ON.load(Ordering::SeqCst) && !STASH_HIDDEN.load(Ordering::SeqCst) {
+        "Stash overlay: Hide"
+    } else {
+        "Stash overlay: Show"
+    }
+}
+
+fn open_settings_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 fn toggle_stash_overlay(app: &tauri::AppHandle) {
-    let next = !STASH_ON.load(Ordering::SeqCst);
-    set_stash_visible(app, next);
+    if STASH_ON.load(Ordering::SeqCst) && !STASH_HIDDEN.load(Ordering::SeqCst) {
+        hide_stash_panel(app);
+        return;
+    }
+    set_stash_visible(app, true);
+}
+
+fn hide_stash_panel(app: &tauri::AppHandle) {
+    STASH_HIDDEN.store(true, Ordering::SeqCst);
+    for label in ["badges", "stash"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.hide();
+        }
+    }
+    refresh_tray(app);
+    append_app_log("stash overlay hidden");
 }
 
 fn set_stash_visible(app: &tauri::AppHandle, visible: bool) {
     STASH_ON.store(visible, Ordering::SeqCst);
-    let show = visible && game_is_focused();
+    STASH_HIDDEN.store(!visible, Ordering::SeqCst);
+    if let Ok(mut slot) = SETTINGS.lock() {
+        slot.stash_overlay = visible;
+    }
+    save_settings(&current_settings());
+    // Show immediately. A tray click leaves Path of Exile unfocused, and waiting
+    // for focus made the menu item look like it did nothing.
     for label in ["badges", "stash"] {
         if let Some(window) = app.get_webview_window(label) {
-            if show {
+            if visible {
                 let _ = window.show();
             } else {
                 let _ = window.hide();
@@ -557,6 +608,7 @@ fn set_stash_visible(app: &tauri::AppHandle, visible: bool) {
         }
     }
     let _ = app.emit("stash-overlay", visible);
+    refresh_tray(app);
     append_app_log(if visible { "stash overlay on" } else { "stash overlay off" });
 }
 
@@ -570,16 +622,17 @@ fn spawn_stash_focus_watch(app: &tauri::AppHandle) {
         let focused = game_is_focused();
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if !STASH_ON.load(Ordering::SeqCst) {
+            if !STASH_ON.load(Ordering::SeqCst) || STASH_HIDDEN.load(Ordering::SeqCst) {
                 return;
             }
-            for label in ["badges", "stash"] {
-                if let Some(window) = handle.get_webview_window(label) {
-                    if focused {
-                        let _ = window.show();
-                    } else {
-                        let _ = window.hide();
-                    }
+            if let Some(panel) = handle.get_webview_window("stash") {
+                let _ = panel.show();
+            }
+            if let Some(badges) = handle.get_webview_window("badges") {
+                if focused {
+                    let _ = badges.show();
+                } else {
+                    let _ = badges.hide();
                 }
             }
         });
@@ -734,33 +787,11 @@ fn toggle_pause(app: &tauri::AppHandle) {
 
 fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let settings = current_settings();
-    let price = MenuItem::with_id(app, "price", "Price clipboard", true, None::<&str>)?;
-    let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
-    let mut checks = Vec::new();
-    let mut check_refs: Vec<CheckMenuItem<tauri::Wry>> = Vec::new();
-    for preset in HOTKEY_PRESETS {
-        let item = CheckMenuItem::with_id(
-            app,
-            format!("hotkey:{preset}"),
-            preset,
-            true,
-            !settings.paused && settings.hotkey == preset,
-            None::<&str>,
-        )?;
-        checks.push((preset.to_string(), item.clone()));
-        check_refs.push(item);
+    let settings_item = MenuItem::with_id(app, "settings", "Settings...", true, None::<&str>)?;
+    let stash_overlay = MenuItem::with_id(app, "stash-overlay", stash_menu_label(), true, None::<&str>)?;
+    if let Ok(mut slot) = STASH_ITEM.lock() {
+        *slot = Some(stash_overlay.clone());
     }
-    if let Ok(mut slot) = HOTKEY_CHECKS.lock() {
-        *slot = checks;
-    }
-    let hotkey_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
-        check_refs.iter().map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
-    let hotkeys = Submenu::with_items(app, "Hotkey", true, &hotkey_items)?;
-    let custom = MenuItem::with_id(app, "bind", "Custom bind...", true, None::<&str>)?;
-    hotkeys.append(&custom)?;
-    let bind = MenuItem::with_id(app, "bind-menu", "Bind key...", true, None::<&str>)?;
-    let stash = MenuItem::with_id(app, "stash", "Scan stash", true, None::<&str>)?;
-    let stash_overlay = MenuItem::with_id(app, "stash-overlay", "Stash overlay", true, None::<&str>)?;
     let pause = MenuItem::with_id(
         app,
         "pause",
@@ -771,12 +802,8 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     if let Ok(mut slot) = PAUSE_ITEM.lock() {
         *slot = Some(pause.clone());
     }
-    let update = MenuItem::with_id(app, "update", "Up to date", false, None::<&str>)?;
-    if let Ok(mut slot) = UPDATE_ITEM.lock() {
-        *slot = Some(update.clone());
-    }
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&price, &show, &bind, &stash, &stash_overlay, &hotkeys, &pause, &update, &quit])?;
+    let menu = Menu::with_items(app, &[&settings_item, &pause, &stash_overlay, &quit])?;
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id("quick-price")
         .tooltip(tray_tooltip(&settings))
@@ -789,19 +816,9 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                 return;
             }
             match id {
-                "price" => request_price(app, "tray"),
-                "bind" | "bind-menu" => begin_bind_capture(app),
-                "stash" => {
-                    append_app_log("stash scan requested");
-                    let _ = app.emit("stash-scan", ());
-                }
+                "settings" => open_settings_window(app),
                 "stash-overlay" => toggle_stash_overlay(app),
                 "pause" => toggle_pause(app),
-                "update" => install_pending(true),
-                "show" => {
-                    append_app_log("tray show");
-                    reveal(app);
-                }
                 "quit" => app.exit(0),
                 _ => {}
             }
@@ -944,6 +961,79 @@ fn write_stash_cache(text: String) -> Result<(), String> {
 #[tauri::command]
 fn set_stash_overlay(app: tauri::AppHandle, visible: bool) {
     set_stash_visible(&app, visible);
+}
+
+#[tauri::command]
+fn hide_stash_overlay(app: tauri::AppHandle) {
+    hide_stash_panel(&app);
+}
+
+#[tauri::command]
+fn open_settings(app: tauri::AppHandle) {
+    open_settings_window(&app);
+}
+
+#[tauri::command]
+fn toggle_pause_hotkey(app: tauri::AppHandle) {
+    toggle_pause(&app);
+}
+
+#[tauri::command]
+fn request_stash_scan(app: tauri::AppHandle) {
+    set_stash_visible(&app, true);
+    let _ = app.emit("stash-scan", ());
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsSnapshot {
+    hotkey: String,
+    paused: bool,
+    league: String,
+    stash_overlay: bool,
+    version: String,
+}
+
+#[tauri::command]
+fn settings_snapshot(app: tauri::AppHandle) -> SettingsSnapshot {
+    let settings = current_settings();
+    SettingsSnapshot {
+        hotkey: hotkey_caption(&settings),
+        paused: settings.paused,
+        league: settings.league,
+        stash_overlay: settings.stash_overlay,
+        version: app.package_info().version.to_string(),
+    }
+}
+
+#[tauri::command]
+fn set_league(app: tauri::AppHandle, league: String) {
+    if let Ok(mut slot) = SETTINGS.lock() {
+        slot.league = league.clone();
+    }
+    save_settings(&current_settings());
+    let _ = app.emit("league-changed", league);
+}
+
+#[tauri::command]
+fn open_logs(app: tauri::AppHandle) -> Result<(), String> {
+    let path = data_dir();
+    create_dir_all(&path).map_err(|err| err.to_string())?;
+    tauri_plugin_opener::OpenerExt::opener(&app)
+        .open_path(path.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn check_updates(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        look_for_update(app).await;
+    });
+}
+
+#[tauri::command]
+fn app_version(app: tauri::AppHandle) -> String {
+    app.package_info().version.to_string()
 }
 
 #[tauri::command]
@@ -1463,13 +1553,25 @@ pub fn run() {
             read_stash_cache,
             write_stash_cache,
             set_stash_overlay,
+            hide_stash_overlay,
             place_stash_overlay,
-            install_update
+            install_update,
+            open_settings,
+            toggle_pause_hotkey,
+            request_stash_scan,
+            settings_snapshot,
+            set_league,
+            open_logs,
+            check_updates,
+            app_version
         ])
         .setup(|app| {
             append_app_log("startup");
             let _ = APP.set(app.handle().clone());
             let settings = load_settings();
+            if settings.stash_overlay {
+                STASH_ON.store(true, Ordering::SeqCst);
+            }
             if let Ok(mut slot) = SETTINGS.lock() {
                 *slot = settings;
             }

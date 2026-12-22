@@ -3,7 +3,7 @@ import { parseTradeLeagues, parseNinjaLeagues, pickSoftcoreLeague, type League }
 import { loadRates, lookupStackable } from "./ninja";
 import { tradeHeaders } from "./http";
 import { comparableFloor, median, moneyFromExalted, undercutExalted, type Money, type Rates } from "./money";
-import { selectMods } from "./mods";
+import { rankMods, selectMods } from "./mods";
 import { parseItem } from "./parser";
 import { RateLimiter } from "./rateLimit";
 import { loadStatCatalog, searchItem, TradeError, tradeFailureMessage } from "./trade";
@@ -42,6 +42,7 @@ export interface PriceFailure {
   item?: ParsedItem;
   league?: string;
   mods: QueryMod[];
+  tradeUrl?: string;
 }
 
 export type PriceResult = PriceQuote | PriceFailure;
@@ -168,7 +169,18 @@ export async function priceCheck(
   const selected = selectMods(item);
   try {
     const catalog = await loadStatCatalog(http, limiter);
-    const found = await searchItem({ item, selected, league: chosen, http, limiter, rates, catalog, signal });
+    const ranked = rankMods(item);
+    const found = await searchItem({
+      item,
+      selected,
+      league: chosen,
+      http,
+      limiter,
+      rates,
+      catalog,
+      signal,
+      tightenWith: ranked.filter((mod) => !selected.some((kept) => kept.pattern === mod.pattern && kept.text === mod.text)),
+    });
     if (found.listings.length === 0) {
       return {
         ok: false,
@@ -176,6 +188,7 @@ export async function priceCheck(
         item,
         league: chosen,
         mods: found.mods,
+        tradeUrl: found.url,
       };
     }
     const values = found.listings.map((listing) => listing.exalted);

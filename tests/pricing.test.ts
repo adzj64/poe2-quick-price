@@ -38,13 +38,13 @@ describe("gloom fist gloves", () => {
     expect(item.mods.find((mod) => mod.pattern.includes("Fire"))?.tier).toBe(2);
   });
 
-  it("requires attack speed, the fire flat, and total res, not mana or the small phys", () => {
+  it("requires attack speed, both flat damage rolls, and total res, not mana", () => {
     const patterns = selected.map((mod) => mod.pattern);
     expect(patterns.some((pattern) => pattern.includes("Attack Speed"))).toBe(true);
     expect(patterns.some((pattern) => /fire damage to attacks/i.test(pattern))).toBe(true);
     expect(patterns.some((pattern) => /total elemental resistance/i.test(pattern))).toBe(true);
     expect(patterns.some((pattern) => pattern.includes("maximum Mana"))).toBe(false);
-    expect(patterns.some((pattern) => /physical damage to attacks/i.test(pattern))).toBe(false);
+    expect(patterns.some((pattern) => /physical damage to attacks/i.test(pattern))).toBe(true);
     expect(selected.filter((mod) => mod.anchor).map((mod) => mod.pattern).join(" ")).toMatch(/Attack Speed/);
     expect(selected.find((mod) => /fire damage to attacks/i.test(mod.pattern))?.anchor).toBe(true);
     expect(selected.find((mod) => /total elemental resistance/i.test(mod.pattern))?.anchor).toBe(true);
@@ -80,7 +80,7 @@ describe("gloom fist gloves", () => {
     expect(resist?.values).toEqual([80]);
     expect(resist?.protected).toBe(true);
     expect(picked.some((mod) => /maximum Mana/i.test(mod.pattern))).toBe(false);
-    expect(picked.some((mod) => /physical damage to attacks/i.test(mod.pattern))).toBe(false);
+    expect(picked.some((mod) => /physical damage to attacks/i.test(mod.pattern))).toBe(true);
 
     const plans = buildRelaxPlans(picked);
     for (const plan of plans) {
@@ -236,17 +236,18 @@ describe("gloom fist gloves", () => {
         return { status: 200, headers: {}, body: JSON.stringify({ result: [] }) };
       },
     };
-    await expect(
-      searchItem({
-        item,
-        selected,
-        league: "Standard",
-        http,
-        limiter: new RateLimiter(),
-        rates: { exaltedPerDivine: 145, chaosPerDivine: 26, divinePerUnit: new Map() },
-        catalog,
-      }),
-    ).rejects.toThrow(/No comparable listings/);
+    const found = await searchItem({
+      item,
+      selected,
+      league: "Standard",
+      http,
+      limiter: new RateLimiter(),
+      rates: { exaltedPerDivine: 145, chaosPerDivine: 26, divinePerUnit: new Map() },
+      catalog,
+    });
+    expect(found.listings).toEqual([]);
+    expect(found.total).toBe(0);
+    expect(found.url).toContain("/Standard/none");
     expect(searches).toBeGreaterThan(0);
     expect(searches).toBeLessThanOrEqual(3);
   });
@@ -279,6 +280,31 @@ describe("gloom fist gloves", () => {
       }),
     ).rejects.toThrow(/cancelled/);
     expect(searches).toBe(1);
+  });
+});
+
+describe("skull finger ring", () => {
+  it("keeps all three flat attack rolls and T1 mana leech", () => {
+    const item = read("ring-skull-finger.txt");
+    const selected = selectMods(item);
+    const patterns = selected.map((mod) => mod.pattern).join(" | ");
+    expect(patterns).toMatch(/Physical Damage to Attacks/i);
+    expect(patterns).toMatch(/Fire Damage to Attacks/i);
+    expect(patterns).toMatch(/Lightning Damage to Attacks/i);
+    expect(patterns).toMatch(/Leech #% of Physical Attack Damage as Mana/i);
+    expect(selected.find((mod) => /Leech/i.test(mod.pattern))?.protected).toBe(true);
+    const plans = buildRelaxPlans(selected);
+    const first = buildTradeQuery(item, plans[0], selected, [
+      ...catalog,
+      { id: "explicit.stat_4067062424", text: "Adds # to # Lightning damage to Attacks", group: "explicit" },
+      { id: "explicit.stat_707457662", text: "Leech #% of Physical Attack Damage as Mana", group: "explicit" },
+    ]);
+    const body = first.body as { query: { filters?: { type_filters?: { filters?: { category?: { option?: string } } } } } };
+    expect(body.query.filters?.type_filters?.filters?.category?.option).toBe("accessory.ring");
+    expect(first.mods.find((mod) => /Physical Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(9);
+    expect(first.mods.find((mod) => /Fire Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(25);
+    expect(first.mods.find((mod) => /Lightning Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(27);
+    expect(first.mods.find((mod) => /Leech/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(6);
   });
 });
 

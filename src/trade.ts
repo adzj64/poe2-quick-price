@@ -101,26 +101,54 @@ export async function searchItem(options: {
   rates: Rates;
   catalog: StatEntry[];
   signal?: AbortSignal;
+  /** Extra T1/T2, damage, leech, or resist mods to add when the first search is too broad. */
+  tightenWith?: ParsedMod[];
 }): Promise<TradeSearch> {
-  const plans = buildRelaxPlans(options.selected).slice(0, MAX_SEARCHES);
+  let selected = options.selected;
+  const plans = buildRelaxPlans(selected).slice(0, MAX_SEARCHES);
   let fallback: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number; confidence: "high" | "low" } | null =
     null;
+  let last: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number } | null = null;
 
   for (let index = 0; index < plans.length; index++) {
     throwIfAborted(options.signal);
-    const plan = plans[index];
-    const built = buildTradeQuery(options.item, plan, options.selected, options.catalog);
+    const plan = { ...plans[index], modCount: Math.min(plans[index].modCount, selected.length) };
+    if (index > 0 && plans[index].modCount > selected.length) plan.modCount = selected.length;
+    const built = buildTradeQuery(options.item, plan, selected, options.catalog);
     const body = JSON.stringify(built.body);
     const payload = await postSearch(options.league, body, options.http, options.limiter, options.signal);
     const total = payload.total ?? payload.result?.length ?? 0;
+    last = { index, mods: built.mods, payload, total };
+    if (index === 0 && total > 200 && options.tightenWith?.length && index + 1 < MAX_SEARCHES) {
+      const extra = options.tightenWith.filter((mod) => !selected.some((kept) => kept.pattern === mod.pattern && kept.text === mod.text));
+      if (extra.length) {
+        selected = [...selected, ...extra].slice(0, 8);
+        plans[index + 1] = { ...plans[index + 1], modCount: selected.length, ratio: 0.9 };
+      }
+    }
     if (payload.error || total <= 0) continue;
-    const droppedAnchor = options.selected.slice(plan.modCount).some((mod) => mod.anchor) || plan.useAltStats;
+    const droppedAnchor = selected.slice(plan.modCount).some((mod) => mod.anchor) || plan.useAltStats;
     const confidence: "high" | "low" = !droppedAnchor && total >= MIN_LISTINGS ? "high" : "low";
     const step = { index, mods: built.mods, payload, total, confidence };
-    if (total >= ENOUGH_LISTINGS) return await finishSearch(step, options, confidence);
+    if (total >= ENOUGH_LISTINGS && total <= 200) return await finishSearch(step, options, confidence);
+    if (total >= ENOUGH_LISTINGS && !(index === 0 && total > 200 && options.tightenWith?.length)) {
+      return await finishSearch(step, options, confidence);
+    }
     if (!fallback) fallback = step;
   }
   if (fallback) return await finishSearch(fallback, options, fallback.confidence);
+  if (last) {
+    return {
+      queryId: last.payload.id ?? "",
+      total: last.total,
+      url: tradeUrl(options.league, last.payload.id),
+      planIndex: last.index,
+      plansTried: last.index + 1,
+      mods: last.mods,
+      listings: [],
+      confidence: "low",
+    };
+  }
   throw new TradeError("No comparable listings.", 0, "");
 }
 
