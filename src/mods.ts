@@ -85,7 +85,7 @@ function scoreOne(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMo
   if (has("of damage as extra") && (has("lightning") || has("cold") || has("fire") || has("chaos"))) {
     score = Math.max(score, slot === "weapon" || slot === "jewellery" || slot === "focus" ? 96 : 70);
   }
-  if (has("life per enemy killed")) score = Math.max(score, 64);
+  if (has("life per enemy killed")) score = Math.max(score, 0);
 
   if (slot === "body" || slot === "helmet" || slot === "boots" || slot === "shield") {
     if (has("energy shield") || has("evasion") || has("increased armour") || has("to armour")) score = Math.max(score, 64);

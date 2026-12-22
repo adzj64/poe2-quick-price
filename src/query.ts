@@ -17,6 +17,8 @@ export interface TradeQuery {
   /** Stat filters inside the count group. Equipment filters such as evasion are separate. */
   pool: number;
   countMin: number;
+  /** True when the count group is only filler, and the price mods are required separately. */
+  fillerCount: boolean;
 }
 
 /** One trade-site search body for a relax step. */
@@ -61,13 +63,16 @@ export function buildTradeQuery(
   // applies to the filler. Otherwise every real mod is in one count group.
   const filler = filters.filter((_, index) => filterScores[index] === 0);
   const required = filters.filter((_, index) => filterScores[index] !== 0);
-  const split = item.rarity !== "Unique" && filler.length > 0 && required.length >= 2 && pool >= 4;
+  const split = item.rarity !== "Unique" && filler.length > 0 && required.length >= 1;
   const countFilters = split ? filler : filters;
   const countPool = countFilters.length;
-  const countMin = Math.min(countPool, plan.countMin ?? startingCountMin(countPool));
+  // Filler stays in the query, but the first search only asks for one of those lines.
+  // Requiring every attribute on Skull Finger left a single listing.
+  const defaultMin = split ? Math.min(1, countPool) : startingCountMin(countPool);
+  const countMin = Math.min(countPool, plan.countMin ?? defaultMin);
   const stats: Record<string, unknown>[] = [];
-  if (item.rarity === "Unique" || countPool === 0) {
-    stats.push({ type: "and", filters });
+  if (item.rarity === "Unique" || countPool === 0 || (split && countMin <= 0)) {
+    stats.push({ type: "and", filters: split ? required : filters });
   } else if (split) {
     stats.push({ type: "and", filters: required });
     stats.push({ type: "count", value: { min: countMin }, filters: countFilters });
@@ -120,7 +125,8 @@ export function buildTradeQuery(
     body: { query, sort: { price: "asc" } },
     mods,
     pool: split ? countPool : pool,
-    countMin: item.rarity === "Unique" ? pool : countMin,
+    countMin: item.rarity === "Unique" ? pool : Math.max(0, countMin),
+    fillerCount: split,
   };
 }
 

@@ -354,7 +354,7 @@ describe("skull finger ring", () => {
     expect(counted?.filters.map((filter) => filter.id)).toEqual(
       expect.arrayContaining(["explicit.stat_3261801346", "explicit.stat_328541901", "implicit.stat_2891184298"]),
     );
-    expect(counted?.value.min).toBe(3);
+    expect(counted?.value.min).toBe(1);
     expect(first.mods.find((mod) => /Physical Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(9);
     expect(first.mods.find((mod) => /Fire Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(25);
     expect(first.mods.find((mod) => /Lightning Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(27);
@@ -391,15 +391,13 @@ describe("stormbound chiming staff", () => {
     };
     expect(body.query.filters?.type_filters?.filters?.category?.option).toBe("weapon.staff");
     expect(body.query.filters?.type_filters?.filters?.rarity?.option).toBe("magic");
-    expect(body.query.stats[0].type).toBe("count");
-    expect(body.query.stats[0].filters.map((filter) => filter.id)).toEqual(
-      expect.arrayContaining([
-        "skill.sigil_of_power",
-        "explicit.stat_3278136794",
-        "explicit.stat_3695891184",
-      ]),
+    const required = body.query.stats.find((group) => group.type === "and");
+    const counted = body.query.stats.find((group) => group.type === "count");
+    expect(required?.filters.map((filter) => filter.id)).toEqual(
+      expect.arrayContaining(["skill.sigil_of_power", "explicit.stat_3278136794"]),
     );
-    expect(body.query.stats[0].value?.min).toBe(3);
+    expect(counted?.filters.map((filter) => filter.id)).toEqual(["explicit.stat_3695891184"]);
+    expect(counted?.value?.min).toBe(1);
     expect(query.mods.find((mod) => mod.statId === "skill.sigil_of_power")?.min).toBe(20);
     expect(query.mods.find((mod) => mod.statId === "explicit.stat_3278136794")?.min).toBeGreaterThanOrEqual(52);
     expect(query.mods.find((mod) => mod.statId === "explicit.stat_3695891184")?.min).toBeGreaterThanOrEqual(72);

@@ -129,7 +129,16 @@ export async function searchItem(options: {
     const payload = await postSearch(options.league, JSON.stringify(built.body), options.http, options.limiter, options.signal);
     const total = payload.total ?? payload.result?.length ?? 0;
     const confidence: "high" | "low" = built.countMin >= built.pool && total >= MIN_LISTINGS ? "high" : "low";
-    const step: SearchStep = { index, mods: built.mods, payload, total, confidence, countMin: built.countMin, pool: built.pool };
+    const step: SearchStep = {
+      index,
+      mods: built.mods,
+      payload,
+      total,
+      confidence,
+      countMin: built.countMin,
+      pool: built.pool,
+      fillerCount: built.fillerCount,
+    };
     last = step;
     const searchesLeft = index + 1 < MAX_SEARCHES;
     if (!payload.error && total >= ENOUGH_LISTINGS && total <= 200) {
@@ -141,7 +150,7 @@ export async function searchItem(options: {
       continue;
     }
     if ((payload.error || total < ENOUGH_LISTINGS) && searchesLeft) {
-      const floor = built.pool >= 2 ? 2 : 1;
+      const floor = built.fillerCount ? 0 : built.pool >= 2 ? 2 : 1;
       if (built.countMin > floor) {
         countMin = built.countMin - 1;
         continue;
@@ -180,6 +189,7 @@ interface SearchStep {
   confidence: "high" | "low";
   countMin: number;
   pool: number;
+  fillerCount: boolean;
 }
 
 async function finishSearch(
