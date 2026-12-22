@@ -7,7 +7,13 @@ export type OverlayModel =
   | { kind: "error"; message: string; item?: ParsedItem }
   | { kind: "quote"; quote: PriceQuote };
 
-export function renderOverlay(model: OverlayModel, league: string, updateReady = false, hotkey = "Ctrl+D"): string {
+export function renderOverlay(
+  model: OverlayModel,
+  league: string,
+  updateReady = false,
+  hotkey = "Ctrl+D",
+  capturing = false,
+): string {
   const body =
     model.kind === "idle"
       ? idleBody(hotkey)
@@ -19,14 +25,16 @@ export function renderOverlay(model: OverlayModel, league: string, updateReady =
   const update = updateReady
     ? `<button class="update" type="button" id="install-update">Update ready. Restart to install.</button>`
     : "";
+  const capture = capturing ? `<p class="capture">Press any key or mouse button... Esc to cancel</p>` : "";
   return `<section class="card">
     <header>
       <div class="brand">QUICK PRICE</div>
-      <div class="hotkey">${esc(hotkey)}</div>
+      <button class="hotkey" type="button" id="bind-hotkey" title="Bind key">${esc(hotkey)}</button>
       <div class="league">${esc(league || "League")}</div>
       <button class="close" type="button" id="close" aria-label="Close">×</button>
     </header>
     ${update}
+    ${capture}
     ${body}
   </section>`;
 }

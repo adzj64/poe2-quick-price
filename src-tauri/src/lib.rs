@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::fs::{create_dir_all, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -25,8 +25,10 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
 });
 static HOTKEY_CHECKS: Mutex<Vec<(String, CheckMenuItem<tauri::Wry>)>> = Mutex::new(Vec::new());
 static PAUSE_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
+static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+static BOUND_VK: AtomicU16 = AtomicU16::new(0);
 
-const HOTKEY_PRESETS: [&str; 5] = ["Ctrl+D", "Ctrl+Shift+D", "Alt+D", "Ctrl+E", "F2"];
+const HOTKEY_PRESETS: [&str; 7] = ["Ctrl+D", "Ctrl+Shift+D", "Alt+D", "Ctrl+E", "F2", "Mouse4", "Mouse5"];
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Settings {
@@ -329,10 +331,106 @@ fn settings_path() -> PathBuf {
 }
 
 fn normalize_settings(mut settings: Settings) -> Settings {
-    if !HOTKEY_PRESETS.iter().any(|preset| *preset == settings.hotkey) {
-        settings.hotkey = "Ctrl+D".into();
-    }
+    settings.hotkey = normalize_bind(&settings.hotkey).unwrap_or_else(|| "Ctrl+D".into());
     settings
+}
+
+/// Canonical bind string. Old settings such as `Ctrl+D` stay valid.
+/// Mouse binds are `Mouse4`, `Mouse5`, `MiddleClick`, with optional Ctrl/Alt/Shift.
+fn normalize_bind(raw: &str) -> Option<String> {
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut key = String::new();
+    for token in raw.split('+').map(str::trim).filter(|part| !part.is_empty()) {
+        let upper = token.to_ascii_uppercase();
+        match upper.as_str() {
+            "CTRL" | "CONTROL" => ctrl = true,
+            "ALT" => alt = true,
+            "SHIFT" => shift = true,
+            _ if !key.is_empty() => return None,
+            _ => key = canonical_key(&upper)?,
+        }
+    }
+    if key.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if ctrl {
+        parts.push("Ctrl".to_string());
+    }
+    if alt {
+        parts.push("Alt".to_string());
+    }
+    if shift {
+        parts.push("Shift".to_string());
+    }
+    parts.push(key);
+    Some(parts.join("+"))
+}
+
+fn canonical_key(upper: &str) -> Option<String> {
+    match upper {
+        "MOUSE4" | "XBUTTON1" => return Some("Mouse4".into()),
+        "MOUSE5" | "XBUTTON2" => return Some("Mouse5".into()),
+        "MIDDLECLICK" | "MBUTTON" | "MIDDLE" => return Some("MiddleClick".into()),
+        "LEFTCLICK" | "RIGHTCLICK" | "LBUTTON" | "RBUTTON" => return None,
+        _ => {}
+    }
+    if upper.len() == 1 && upper.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return Some(upper.to_string());
+    }
+    if let Some(num) = upper.strip_prefix('F') {
+        if let Ok(n) = num.parse::<u8>() {
+            if (1..=24).contains(&n) {
+                return Some(format!("F{n}"));
+            }
+        }
+    }
+    if let Some(num) = upper.strip_prefix("NUM") {
+        if num.len() == 1 && num.chars().all(|ch| ch.is_ascii_digit()) {
+            return Some(format!("Num{num}"));
+        }
+    }
+    let named = match upper {
+        "SPACE" => "Space",
+        "TAB" => "Tab",
+        "ENTER" => "Enter",
+        "BACKSPACE" => "Backspace",
+        "DELETE" => "Delete",
+        "INSERT" => "Insert",
+        "HOME" => "Home",
+        "END" => "End",
+        "PAGEUP" => "PageUp",
+        "PAGEDOWN" => "PageDown",
+        "UP" | "ARROWUP" => "Up",
+        "DOWN" | "ARROWDOWN" => "Down",
+        "LEFT" | "ARROWLEFT" => "Left",
+        "RIGHT" | "ARROWRIGHT" => "Right",
+        "MINUS" => "Minus",
+        "EQUAL" => "Equal",
+        _ => return None,
+    };
+    Some(named.into())
+}
+
+fn is_mouse_bind(bind: &str) -> bool {
+    bind.ends_with("Mouse4") || bind.ends_with("Mouse5") || bind.ends_with("MiddleClick")
+}
+
+fn keyboard_vk(bind: &str) -> u16 {
+    let key = bind.rsplit('+').next().unwrap_or("");
+    if key.len() == 1 {
+        return key.chars().next().unwrap_or('\0') as u16;
+    }
+    if let Some(num) = key.strip_prefix('F') {
+        if let Ok(n) = num.parse::<u16>() {
+            if (1..=24).contains(&n) {
+                return 0x70 + n - 1;
+            }
+        }
+    }
+    0
 }
 
 fn load_settings() -> Settings {
@@ -406,12 +504,45 @@ fn register_hotkey(app: &tauri::AppHandle, hotkey: &str) -> Result<(), String> {
 
 fn sync_hotkey(app: &tauri::AppHandle, previous: Option<&str>, startup: bool) {
     let settings = current_settings();
+    BOUND_VK.store(keyboard_vk(&settings.hotkey), Ordering::SeqCst);
+    stop_mouse_watch();
     if let Err(err) = app.global_shortcut().unregister_all() {
         append_app_log(&format!("hotkey unregister failed: {err}"));
     }
     if settings.paused {
         set_hotkey_status("hotkey paused");
         append_app_log("hotkey paused");
+        refresh_tray(app);
+        return;
+    }
+    if is_mouse_bind(&settings.hotkey) {
+        match start_mouse_watch(&settings.hotkey) {
+            Ok(()) => {
+                let status = format!("hotkey registered {}", settings.hotkey);
+                set_hotkey_status(&status);
+                append_app_log(&status);
+            }
+            Err(err) => {
+                let message = format!("hotkey failed: {err}");
+                set_hotkey_status(&message);
+                append_app_log(&message);
+                if let Some(prev) = previous {
+                    if prev != settings.hotkey {
+                        if let Ok(mut slot) = SETTINGS.lock() {
+                            slot.hotkey = prev.to_string();
+                        }
+                        save_settings(&current_settings());
+                        append_app_log(&format!("hotkey restored {prev}"));
+                        sync_hotkey(app, None, false);
+                        return;
+                    }
+                }
+                if startup {
+                    reveal(app);
+                    let _ = app.emit("hotkey-failed", message);
+                }
+            }
+        }
         refresh_tray(app);
         return;
     }
@@ -447,19 +578,53 @@ fn sync_hotkey(app: &tauri::AppHandle, previous: Option<&str>, startup: bool) {
     refresh_tray(app);
 }
 
-fn set_hotkey(app: &tauri::AppHandle, hotkey: &str) {
-    if !HOTKEY_PRESETS.iter().any(|preset| *preset == hotkey) {
+fn set_hotkey(app: &tauri::AppHandle, hotkey: &str) -> Result<String, String> {
+    let Some(bind) = normalize_bind(hotkey) else {
         append_app_log(&format!("ignored unknown hotkey {hotkey}"));
-        return;
-    }
+        return Err("That key cannot be used. Left click and right click are not binds.".into());
+    };
     let previous = current_settings().hotkey;
     if let Ok(mut slot) = SETTINGS.lock() {
-        slot.hotkey = hotkey.to_string();
+        slot.hotkey = bind.clone();
         slot.paused = false;
     }
     save_settings(&current_settings());
-    append_app_log(&format!("hotkey set {hotkey}"));
+    append_app_log(&format!("hotkey set {bind}"));
     sync_hotkey(app, Some(&previous), false);
+    let status = HOTKEY_STATUS.lock().map(|status| status.clone()).unwrap_or_default();
+    if status.starts_with("hotkey failed") {
+        return Err(status);
+    }
+    Ok(bind)
+}
+
+fn begin_bind_capture(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("overlay") else {
+        return;
+    };
+    center_on_game_monitor(&window);
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let _ = app.emit("bind-start", ());
+    append_app_log("bind capture started");
+}
+
+fn stop_mouse_watch() {
+    #[cfg(windows)]
+    windows::stop_mouse_watch();
+}
+
+fn start_mouse_watch(bind: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        return windows::start_mouse_watch(bind);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = bind;
+        Err("mouse binds are Windows-only".into())
+    }
 }
 
 fn toggle_pause(app: &tauri::AppHandle) {
@@ -496,6 +661,9 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let hotkey_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
         check_refs.iter().map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
     let hotkeys = Submenu::with_items(app, "Hotkey", true, &hotkey_items)?;
+    let custom = MenuItem::with_id(app, "bind", "Custom bind...", true, None::<&str>)?;
+    hotkeys.append(&custom)?;
+    let bind = MenuItem::with_id(app, "bind-menu", "Bind key...", true, None::<&str>)?;
     let pause = MenuItem::with_id(
         app,
         "pause",
@@ -511,7 +679,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         *slot = Some(update.clone());
     }
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&price, &show, &hotkeys, &pause, &update, &quit])?;
+    let menu = Menu::with_items(app, &[&price, &show, &bind, &hotkeys, &pause, &update, &quit])?;
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id("quick-price")
         .tooltip(tray_tooltip(&settings))
@@ -520,11 +688,12 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| {
             let id = event.id.0.as_str();
             if let Some(hotkey) = id.strip_prefix("hotkey:") {
-                set_hotkey(app, hotkey);
+                let _ = set_hotkey(app, hotkey);
                 return;
             }
             match id {
                 "price" => request_price(app, "tray"),
+                "bind" | "bind-menu" => begin_bind_capture(app),
                 "pause" => toggle_pause(app),
                 "update" => install_pending(true),
                 "show" => {
@@ -638,6 +807,22 @@ fn hotkey_label() -> String {
 }
 
 #[tauri::command]
+fn set_hotkey_bind(app: tauri::AppHandle, hotkey: String) -> Result<String, String> {
+    set_hotkey(&app, &hotkey)
+}
+
+#[tauri::command]
+fn start_bind(app: tauri::AppHandle) {
+    begin_bind_capture(&app);
+}
+
+#[tauri::command]
+fn finish_bind() {
+    restore_game_focus(game_window());
+    append_app_log("bind capture finished");
+}
+
+#[tauri::command]
 fn cursor_position() -> (i32, i32) {
     #[cfg(target_os = "windows")]
     {
@@ -722,20 +907,151 @@ fn center_on_game_monitor(window: &tauri::WebviewWindow) {
 mod windows {
     use std::mem::size_of;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HWND, RECT};
-    use windows_sys::Win32::Foundation::LPARAM;
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_F2,
-        VK_LSHIFT, VK_MENU, VK_RSHIFT, VK_SHIFT,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL,
+        VK_F2, VK_LSHIFT, VK_MENU, VK_RSHIFT, VK_SHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetDesktopWindow, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
-        SetForegroundWindow,
+        CallNextHookEx, DispatchMessageW, EnumWindows, GetDesktopWindow, GetForegroundWindow, GetMessageW,
+        GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PeekMessageW, PostThreadMessageW,
+        SetForegroundWindow, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HC_ACTION, MSG,
+        MSLLHOOKSTRUCT, PM_NOREMOVE, WH_MOUSE_LL, WM_MBUTTONDOWN, WM_QUIT, WM_XBUTTONDOWN, XBUTTON1, XBUTTON2,
     };
+
+    static MOUSE_BIND: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    static HOOK_THREAD: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
+    static HOOK_JOIN: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+    static HOOK_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    pub fn start_mouse_watch(bind: &str) -> Result<(), String> {
+        if let Ok(mut slot) = MOUSE_BIND.lock() {
+            *slot = bind.to_string();
+        }
+        if HOOK_READY.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
+        }
+        let join = std::thread::Builder::new()
+            .name("quick-price-mouse".into())
+            .spawn(mouse_thread)
+            .map_err(|err| err.to_string())?;
+        if let Ok(mut slot) = HOOK_JOIN.lock() {
+            *slot = Some(join);
+        }
+        for _ in 0..50 {
+            if HOOK_READY.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(());
+            }
+            let finished = HOOK_JOIN
+                .lock()
+                .ok()
+                .and_then(|slot| slot.as_ref().map(|join| join.is_finished()))
+                .unwrap_or(true);
+            if finished {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        stop_mouse_watch();
+        Err("Windows did not install the mouse hook.".into())
+    }
+
+    pub fn stop_mouse_watch() {
+        if let Ok(mut slot) = MOUSE_BIND.lock() {
+            slot.clear();
+        }
+        let thread_id = HOOK_THREAD.lock().map(|id| *id).unwrap_or(0);
+        if thread_id != 0 {
+            unsafe {
+                PostThreadMessageW(thread_id, WM_QUIT, 0, 0);
+            }
+        }
+        if let Ok(mut slot) = HOOK_JOIN.lock() {
+            if let Some(join) = slot.take() {
+                let _ = join.join();
+            }
+        }
+        if let Ok(mut slot) = HOOK_THREAD.lock() {
+            *slot = 0;
+        }
+        HOOK_READY.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn mouse_thread() {
+        unsafe {
+            let mut msg = std::mem::zeroed::<MSG>();
+            PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_NOREMOVE);
+            if let Ok(mut slot) = HOOK_THREAD.lock() {
+                *slot = GetCurrentThreadId();
+            }
+            let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), std::ptr::null_mut(), 0);
+            if hook.is_null() {
+                super::append_app_log("mouse hook failed");
+                if let Ok(mut slot) = HOOK_THREAD.lock() {
+                    *slot = 0;
+                }
+                return;
+            }
+            HOOK_READY.store(true, std::sync::atomic::Ordering::SeqCst);
+            super::append_app_log("mouse hook ready");
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            UnhookWindowsHookEx(hook);
+            HOOK_READY.store(false, std::sync::atomic::Ordering::SeqCst);
+            super::append_app_log("mouse hook stopped");
+        }
+    }
+
+    unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 && lparam != 0 {
+            let info = &*(lparam as *const MSLLHOOKSTRUCT);
+            if mouse_matches(wparam as u32, info.mouseData) && poe_focused() {
+                if let Some(app) = super::APP.get().cloned() {
+                    std::thread::spawn(move || super::request_price(&app, "hotkey"));
+                }
+            }
+        }
+        CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+    }
+
+    fn mouse_matches(message: u32, mouse_data: u32) -> bool {
+        let bind = MOUSE_BIND.lock().map(|slot| slot.clone()).unwrap_or_default();
+        if bind.is_empty() {
+            return false;
+        }
+        let button = if message == WM_MBUTTONDOWN {
+            "MiddleClick"
+        } else if message == WM_XBUTTONDOWN {
+            match ((mouse_data >> 16) & 0xffff) as u16 {
+                XBUTTON1 => "Mouse4",
+                XBUTTON2 => "Mouse5",
+                _ => return false,
+            }
+        } else {
+            return false;
+        };
+        if !bind.ends_with(button) {
+            return false;
+        }
+        let want_ctrl = bind.split('+').any(|part| part == "Ctrl");
+        let want_alt = bind.split('+').any(|part| part == "Alt");
+        let want_shift = bind.split('+').any(|part| part == "Shift");
+        unsafe {
+            key_down(VK_CONTROL) == want_ctrl && key_down(VK_MENU) == want_alt && key_down(VK_SHIFT) == want_shift
+        }
+    }
+
+    unsafe fn key_down(vk: u16) -> bool {
+        GetAsyncKeyState(vk as i32) < 0
+    }
 
     pub fn poe_focused() -> bool {
         unsafe {
@@ -803,6 +1119,11 @@ mod windows {
                 return false;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
+            let bound = super::BOUND_VK.load(std::sync::atomic::Ordering::SeqCst);
+            if bound != 0 {
+                let release_key = [key_input(bound, KEYEVENTF_KEYUP)];
+                let _ = SendInput(1, release_key.as_ptr(), size_of::<INPUT>() as i32);
+            }
             let inputs = [
                 key_input(VK_CONTROL, 0),
                 key_input(VK_MENU, 0),
@@ -908,10 +1229,14 @@ pub fn run() {
             app_log,
             startup_status,
             hotkey_label,
+            set_hotkey_bind,
+            start_bind,
+            finish_bind,
             install_update
         ])
         .setup(|app| {
             append_app_log("startup");
+            let _ = APP.set(app.handle().clone());
             let settings = load_settings();
             if let Ok(mut slot) = SETTINGS.lock() {
                 *slot = settings;

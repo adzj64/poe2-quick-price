@@ -4,7 +4,7 @@ A small always-on-top price check for Path of Exile 2 on Windows.
 
 Hover an item and press the price hotkey (**Ctrl+D** by default). While Path of Exile is the focused window, that one keypress sends a single Ctrl+Alt+C (the game's advanced copy, with mod tiers) and then reads the clipboard. The previous clipboard text is put back. Nothing else is sent: no clicks, no second key, no memory reads. If the game is not focused, Ctrl+D only reads the clipboard. The tray menu **Price clipboard** does the same, with no keystroke. The overlay opens in the centre of the monitor the game is on and does not take focus, so the next Ctrl+D still copies.
 
-The app sits in the system tray. **Show** opens the window. The tray **Hotkey** menu switches among Ctrl+D, Ctrl+Shift+D, Alt+D, Ctrl+E, and F2, and **Pause hotkey** unregisters it so another tool can use the same key. The choice is saved in `%LOCALAPPDATA%\quick-price\settings.json`. If the hotkey cannot be registered, the window opens on its own and says so.
+The app sits in the system tray. **Show** opens the window. The tray **Hotkey** menu switches among Ctrl+D, Ctrl+Shift+D, Alt+D, Ctrl+E, F2, Mouse4, and Mouse5. **Bind key...** or **Custom bind...**, or a click on the hotkey in the overlay, waits for any key or for Mouse4, Mouse5, or Middle Click, with or without Ctrl, Alt, or Shift. Left click and right click are not accepted. **Pause hotkey** unregisters the bind so another tool can use the same key. The choice is saved in `%LOCALAPPDATA%\quick-price\settings.json`. A mouse bind is watched only while Path of Exile is the focused window, and the click still reaches other apps. If the bind cannot be registered, the window opens on its own and says so.
 
 On launch, and again every three hours, it asks GitHub if a newer installer has been published. Nothing is sent back. When one is ready, the tray and the overlay say **Update ready. Restart to install.** Click that, or quit the app, and the quiet installer runs. The first build that contains the updater still has to be installed by hand. After that, newer releases install themselves. Releases are full releases, not prereleases, because GitHub's `/releases/latest` does not serve a prerelease.
 
@@ -87,5 +87,5 @@ Item text lives in `fixtures/items/`. It is real clipboard text from MIT-license
 - Waystones are priced on the trade site. poe.ninja's public categories do not list them.
 - One socket is ignored. Two or more become a minimum, then the relax steps can drop that filter.
 - Mod text is matched to the official stat list. A mod the list does not phrase the same way is shown as unmatched and is not sent.
-- The hotkey defaults to Ctrl+D. The tray menu can switch it or pause it.
+- The bind defaults to Ctrl+D. The tray menu or the overlay can switch it to another key or a mouse button, or pause it.
 - Linux and macOS are not the target. The window code is Tauri, so they can build, but the copy keystroke and the game-monitor placement are Windows-only.

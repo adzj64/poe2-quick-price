@@ -1,3 +1,4 @@
+import { bindFromInput, isModifierKey, keyFromCode, mouseButtonName } from "./bind";
 import { fetchClient } from "./http";
 import { parseItem } from "./parser";
 import { priceCheck, type PriceResult } from "./price";
@@ -16,11 +17,15 @@ let busy = false;
 let updateReady = false;
 let shown: OverlayModel = { kind: "idle" };
 let hotkeyLabel = "Ctrl+D";
+let capturing = false;
 
 function show(model: OverlayModel) {
   shown = model;
-  app.innerHTML = renderOverlay(model, league, updateReady, hotkeyLabel);
+  app.innerHTML = renderOverlay(model, league, updateReady, hotkeyLabel, capturing);
   document.querySelector("#close")?.addEventListener("click", () => hide());
+  document.querySelector("#bind-hotkey")?.addEventListener("click", () => {
+    void beginCapture();
+  });
   document.querySelector("#install-update")?.addEventListener("click", () => {
     void installUpdate();
   });
@@ -126,6 +131,10 @@ async function installTauri() {
   });
   await listen<string>("hotkey-changed", (event) => {
     hotkeyLabel = event.payload || hotkeyLabel;
+    if (!capturing) show(shown);
+  });
+  await listen("bind-start", () => {
+    capturing = true;
     show(shown);
   });
   await listen<{ current: string; version: string }>("update-ready", (event) => {
@@ -136,9 +145,72 @@ async function installTauri() {
   });
 }
 
+async function beginCapture() {
+  capturing = true;
+  show(shown);
+  if (!inTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("start_bind");
+}
+
+async function endCapture() {
+  capturing = false;
+  show(shown);
+  if (!inTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("finish_bind");
+}
+
+async function saveBind(hotkey: string) {
+  if (!inTauri()) {
+    hotkeyLabel = hotkey;
+    await endCapture();
+    return;
+  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    hotkeyLabel = await invoke<string>("set_hotkey_bind", { hotkey });
+    await endCapture();
+  } catch (error) {
+    capturing = false;
+    const message = error instanceof Error ? error.message : String(error);
+    show({ kind: "error", message });
+    await invoke("finish_bind");
+  }
+}
+
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") void hide();
+  if (!capturing) {
+    if (event.key === "Escape") void hide();
+    return;
+  }
+  event.preventDefault();
+  if (event.key === "Escape") {
+    void endCapture();
+    return;
+  }
+  if (isModifierKey(event.key)) return;
+  const key = keyFromCode(event.code);
+  if (!key) return;
+  const bind = bindFromInput({ ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, key });
+  if (bind) void saveBind(bind);
 });
+
+function blockSideButton(event: MouseEvent) {
+  if (capturing && (event.button === 3 || event.button === 4)) event.preventDefault();
+}
+
+document.addEventListener("mousedown", (event) => {
+  blockSideButton(event);
+  if (!capturing) return;
+  const key = mouseButtonName(event.button);
+  if (!key) return;
+  event.preventDefault();
+  const bind = bindFromInput({ ctrl: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, key });
+  if (bind) void saveBind(bind);
+});
+document.addEventListener("mouseup", blockSideButton);
+document.addEventListener("auxclick", blockSideButton);
 
 show({ kind: "idle" });
 if (inTauri()) {
