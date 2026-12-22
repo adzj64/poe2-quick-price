@@ -3,7 +3,7 @@ import { parseTradeLeagues, parseNinjaLeagues, pickSoftcoreLeague, type League }
 import { loadRates, lookupStackable } from "./ninja";
 import { tradeHeaders } from "./http";
 import { comparableFloor, median, moneyFromExalted, undercutExalted, type Money, type Rates } from "./money";
-import { rankMods, selectMods } from "./mods";
+import { selectMods } from "./mods";
 import { parseItem } from "./parser";
 import { RateLimiter } from "./rateLimit";
 import { loadStatCatalog, searchItem, TradeError, tradeFailureMessage } from "./trade";
@@ -29,6 +29,8 @@ export interface PriceQuote {
   unit?: Money;
   stackSize?: number;
   mods: QueryMod[];
+  countMin?: number;
+  pool?: number;
   listings: number;
   total: number;
   relaxedSteps: number;
@@ -42,6 +44,8 @@ export interface PriceFailure {
   item?: ParsedItem;
   league?: string;
   mods: QueryMod[];
+  countMin?: number;
+  pool?: number;
   tradeUrl?: string;
 }
 
@@ -169,7 +173,6 @@ export async function priceCheck(
   const selected = selectMods(item);
   try {
     const catalog = await loadStatCatalog(http, limiter);
-    const ranked = rankMods(item);
     const found = await searchItem({
       item,
       selected,
@@ -179,7 +182,6 @@ export async function priceCheck(
       rates,
       catalog,
       signal,
-      tightenWith: ranked.filter((mod) => !selected.some((kept) => kept.pattern === mod.pattern && kept.text === mod.text)),
     });
     if (found.listings.length === 0) {
       return {
@@ -188,6 +190,8 @@ export async function priceCheck(
         item,
         league: chosen,
         mods: found.mods,
+        countMin: found.countMin,
+        pool: found.pool,
         tradeUrl: found.url,
       };
     }
@@ -211,6 +215,8 @@ export async function priceCheck(
       median: moneyFromExalted(mid, rates),
       high: moneyFromExalted(high, rates),
       mods: found.mods,
+      countMin: found.countMin,
+      pool: found.pool,
       listings: found.listings.length,
       total: found.total,
       relaxedSteps: Math.max(0, steps - 1),

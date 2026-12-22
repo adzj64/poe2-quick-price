@@ -117,7 +117,15 @@ async function checkClipboard(text: string) {
   } else {
     if (result.league) league = result.league;
     await note(`price failed ${result.error}`);
-    show({ kind: "error", message: result.error, item: result.item, mods: result.mods, tradeUrl: result.tradeUrl });
+    show({
+      kind: "error",
+      message: result.error,
+      item: result.item,
+      mods: result.mods,
+      tradeUrl: result.tradeUrl,
+      countMin: result.countMin,
+      pool: result.pool,
+    });
   }
 }
 

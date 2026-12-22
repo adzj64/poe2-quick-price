@@ -20,7 +20,7 @@ const catalog: StatEntry[] = [
   { id: "explicit.stat_3032590688", text: "Adds # to # Physical Damage to Attacks", group: "explicit" },
   { id: "pseudo.pseudo_total_elemental_resistance", text: "+#% total Elemental Resistance", group: "pseudo" },
   { id: "explicit.stat_3299347043", text: "# to maximum Life", group: "explicit" },
-  { id: "explicit.stat_4059447844", text: "+# to maximum Mana", group: "explicit" },
+  { id: "explicit.stat_1050105434", text: "# to maximum Mana", group: "explicit" },
 ];
 
 describe("gloom fist gloves", () => {
@@ -38,12 +38,12 @@ describe("gloom fist gloves", () => {
     expect(item.mods.find((mod) => mod.pattern.includes("Fire"))?.tier).toBe(2);
   });
 
-  it("requires attack speed, both flat damage rolls, and total res, not mana", () => {
+  it("keeps every real mod, including mana, in the count pool", () => {
     const patterns = selected.map((mod) => mod.pattern);
     expect(patterns.some((pattern) => pattern.includes("Attack Speed"))).toBe(true);
     expect(patterns.some((pattern) => /fire damage to attacks/i.test(pattern))).toBe(true);
     expect(patterns.some((pattern) => /total elemental resistance/i.test(pattern))).toBe(true);
-    expect(patterns.some((pattern) => pattern.includes("maximum Mana"))).toBe(false);
+    expect(patterns.some((pattern) => pattern.includes("maximum Mana"))).toBe(true);
     expect(patterns.some((pattern) => /physical damage to attacks/i.test(pattern))).toBe(true);
     expect(selected.filter((mod) => mod.anchor).map((mod) => mod.pattern).join(" ")).toMatch(/Attack Speed/);
     expect(selected.find((mod) => /fire damage to attacks/i.test(mod.pattern))?.anchor).toBe(true);
@@ -65,6 +65,11 @@ describe("gloom fist gloves", () => {
     expect(ids).toContain("explicit.stat_1573130764");
     expect(ids).toContain("pseudo.pseudo_total_elemental_resistance");
     expect(ids).toContain("ev");
+    const body = first.body as { query: { stats: { type: string; value?: { min: number }; filters: unknown[] }[] } };
+    expect(body.query.stats[0].type).toBe("count");
+    expect(body.query.stats[0].filters.length).toBe(first.pool);
+    expect(body.query.stats[0].value?.min).toBe(first.pool <= 3 ? first.pool : first.pool - 1);
+    expect(first.countMin).toBe(first.pool - 1);
     const attack = first.mods.find((mod) => mod.statId === "explicit.stat_210067635");
     const fire = first.mods.find((mod) => mod.statId === "explicit.stat_1573130764");
     expect(attack?.min).toBeGreaterThanOrEqual(13);
@@ -79,8 +84,10 @@ describe("gloom fist gloves", () => {
     const resist = picked.find((mod) => /total elemental resistance/i.test(mod.pattern));
     expect(resist?.values).toEqual([80]);
     expect(resist?.protected).toBe(true);
-    expect(picked.some((mod) => /maximum Mana/i.test(mod.pattern))).toBe(false);
+    expect(picked.some((mod) => /maximum Mana/i.test(mod.pattern))).toBe(true);
     expect(picked.some((mod) => /physical damage to attacks/i.test(mod.pattern))).toBe(true);
+    expect(picked.some((mod) => /attack speed/i.test(mod.pattern))).toBe(true);
+    expect(picked.some((mod) => mod.pattern === "equipment.ev")).toBe(true);
 
     const plans = buildRelaxPlans(picked);
     for (const plan of plans) {
@@ -89,10 +96,11 @@ describe("gloom fist gloves", () => {
         query: {
           type?: string;
           filters?: { type_filters?: { filters?: { category?: { option?: string } } } };
-          stats: { filters: { id: string; value: { min: number } }[] }[];
+          stats: { type: string; value?: { min: number }; filters: { id: string; value: { min: number } }[] }[];
         };
       };
       expect(body.query.type).toBeUndefined();
+      expect(body.query.stats[0].type).toBe("count");
       expect(body.query.filters?.type_filters?.filters?.category?.option).toBe("armour.gloves");
       const attack = query.mods.find((mod) => /attack speed/i.test(mod.pattern));
       const fire = query.mods.find((mod) => /fire damage to attacks/i.test(mod.pattern));
@@ -106,6 +114,20 @@ describe("gloom fist gloves", () => {
     expect(first.mods.find((mod) => /attack speed/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(14);
     expect(first.mods.find((mod) => /fire damage to attacks/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(26);
     expect(first.mods.find((mod) => /total elemental resistance/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(72);
+    expect(first.mods.find((mod) => /physical damage to attacks/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(11);
+    expect(first.mods.find((mod) => mod.pattern === "equipment.ev")?.min).toBeGreaterThanOrEqual(150);
+    const firstBody = first.body as { query: { stats: { type: string; value: { min: number }; filters: { id: string }[] }[] } };
+    expect(firstBody.query.stats[0].type).toBe("count");
+    expect(firstBody.query.stats[0].filters.map((filter) => filter.id)).toEqual(
+      expect.arrayContaining([
+        "explicit.stat_210067635",
+        "explicit.stat_1573130764",
+        "explicit.stat_3032590688",
+        "explicit.stat_1050105434",
+        "pseudo.pseudo_total_elemental_resistance",
+      ]),
+    );
+    expect(firstBody.query.stats[0].value.min).toBe(first.pool - 1);
   });
 
   it("prices a 7/12/12/15 divine set inside the 5 to 10 divine band", () => {
@@ -168,9 +190,9 @@ describe("gloom fist gloves", () => {
     expect(found.listings.map((listing) => listing.amount)).toEqual([7, 12, 12]);
   });
 
-  it("drops evasion before total res, and prices the first search that still has the resist", async () => {
+  it("lowers the count when the first search is empty, and keeps every mod in the pool", async () => {
     let searches = 0;
-    const seen: { ids: string[]; evasion: boolean }[] = [];
+    const seen: { min: number; ids: string[]; evasion: boolean }[] = [];
     const http: HttpClient = {
       async request(url, init) {
         if (!url.includes("/search/")) {
@@ -188,16 +210,21 @@ describe("gloom fist gloves", () => {
         }
         searches += 1;
         const body = JSON.parse(init?.body ?? "{}") as {
-          query: { stats: { filters: { id: string }[] }[]; filters?: { equipment_filters?: { filters?: { ev?: unknown } } } };
+          query: {
+            stats: { type: string; value: { min: number }; filters: { id: string }[] }[];
+            filters?: { equipment_filters?: { filters?: { ev?: unknown } } };
+          };
         };
         const ids = body.query.stats[0].filters.map((filter) => filter.id);
         const evasion = Boolean(body.query.filters?.equipment_filters?.filters?.ev);
-        seen.push({ ids, evasion });
-        const tight = evasion || ids.some((id) => id.includes("pseudo")) === false;
+        seen.push({ min: body.query.stats[0].value.min, ids, evasion });
+        expect(body.query.stats[0].type).toBe("count");
         return {
           status: 200,
           headers: {},
-          body: JSON.stringify(tight ? { id: "none", total: 0, result: [] } : { id: "resists", total: 3, result: ["a", "b", "c"] }),
+          body: JSON.stringify(
+            searches === 1 ? { id: "none", total: 0, result: [] } : { id: "resists", total: 3, result: ["a", "b", "c"] },
+          ),
         };
       },
     };
@@ -210,10 +237,12 @@ describe("gloom fist gloves", () => {
       rates: { exaltedPerDivine: 145, chaosPerDivine: 26, divinePerUnit: new Map() },
       catalog,
     });
-    expect(searches).toBeGreaterThan(1);
+    expect(searches).toBe(2);
     expect(found.queryId).toBe("resists");
-    expect(seen.some((step) => step.evasion)).toBe(true);
-    expect(seen.at(-1)?.evasion).toBe(false);
+    expect(seen[0].min).toBe(seen[0].ids.length - 1);
+    expect(seen[1].min).toBe(seen[0].min - 1);
+    expect(seen[1].ids).toEqual(seen[0].ids);
+    expect(seen.every((step) => step.evasion)).toBe(true);
     const ids = found.mods.map((mod) => mod.statId);
     expect(ids).toContain("explicit.stat_210067635");
     expect(ids).toContain("explicit.stat_1573130764");
@@ -292,15 +321,39 @@ describe("skull finger ring", () => {
     expect(patterns).toMatch(/Fire Damage to Attacks/i);
     expect(patterns).toMatch(/Lightning Damage to Attacks/i);
     expect(patterns).toMatch(/Leech #% of Physical Attack Damage as Mana/i);
+    expect(patterns).toMatch(/Dexterity/);
+    expect(patterns).toMatch(/Intelligence/);
+    expect(patterns).toMatch(/Cast Speed/);
     expect(selected.find((mod) => /Leech/i.test(mod.pattern))?.protected).toBe(true);
     const plans = buildRelaxPlans(selected);
     const first = buildTradeQuery(item, plans[0], selected, [
       ...catalog,
       { id: "explicit.stat_4067062424", text: "Adds # to # Lightning damage to Attacks", group: "explicit" },
       { id: "explicit.stat_707457662", text: "Leech #% of Physical Attack Damage as Mana", group: "explicit" },
+      { id: "explicit.stat_3261801346", text: "# to Dexterity", group: "explicit" },
+      { id: "explicit.stat_328541901", text: "# to Intelligence", group: "explicit" },
+      { id: "implicit.stat_2891184298", text: "#% increased Cast Speed", group: "implicit" },
     ]);
-    const body = first.body as { query: { filters?: { type_filters?: { filters?: { category?: { option?: string } } } } } };
+    const body = first.body as {
+      query: {
+        filters?: { type_filters?: { filters?: { category?: { option?: string } } } };
+        stats: { type: string; value: { min: number }; filters: { id: string }[] }[];
+      };
+    };
     expect(body.query.filters?.type_filters?.filters?.category?.option).toBe("accessory.ring");
+    expect(body.query.stats[0].type).toBe("count");
+    expect(body.query.stats[0].filters.map((filter) => filter.id)).toEqual(
+      expect.arrayContaining([
+        "explicit.stat_3032590688",
+        "explicit.stat_1573130764",
+        "explicit.stat_4067062424",
+        "explicit.stat_707457662",
+        "explicit.stat_3261801346",
+        "explicit.stat_328541901",
+        "implicit.stat_2891184298",
+      ]),
+    );
+    expect(body.query.stats[0].value.min).toBe(first.pool - 1);
     expect(first.mods.find((mod) => /Physical Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(9);
     expect(first.mods.find((mod) => /Fire Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(25);
     expect(first.mods.find((mod) => /Lightning Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(27);

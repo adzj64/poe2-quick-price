@@ -12,21 +12,19 @@ const mods: ParsedMod[] = [1, 2, 3, 4].map((value) => ({
 }));
 
 describe("relaxation", () => {
-  it("starts tight and then drops mods, floors, and item level", () => {
+  it("starts one short of the full set and never drops a mod", () => {
     const plans = buildRelaxPlans(mods);
     expect(plans.length).toBeLessThanOrEqual(3);
     expect(plans[0]).toMatchObject({ modCount: 4, ratio: 0.9, useCorruption: true });
-    const dropped = plans.find((plan) => plan.modCount < plans[0].modCount);
-    expect(dropped).toBeTruthy();
+    expect(plans.every((plan) => plan.modCount === 4)).toBe(true);
     expect(plans.every((plan) => plan.ratio === 0 || plan.ratio >= 0.85)).toBe(true);
-    expect(plans[plans.length - 1].modCount).toBe(1);
-    expect(plans.every((plan) => plan.modCount >= 1)).toBe(true);
+    expect(plans.some((plan) => plan.countMin === 2)).toBe(true);
   });
 
   it("does not drop anchor mods", () => {
     const anchored = mods.map((mod, index) => ({ ...mod, anchor: index < 2, protected: index < 2 }));
     const plans = buildRelaxPlans(anchored);
-    expect(plans.every((plan) => plan.modCount >= 2)).toBe(true);
+    expect(plans.every((plan) => plan.modCount === anchored.length)).toBe(true);
   });
 
   it("does not repeat an identical step when the item has fewer mods", () => {

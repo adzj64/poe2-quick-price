@@ -1,4 +1,4 @@
-import { scaledMin } from "./relax";
+import { scaledMin, startingCountMin } from "./relax";
 import type { RelaxPlan } from "./relax";
 import { altStat, matchStat } from "./stats";
 import type { ParsedItem, ParsedMod, StatEntry } from "./types";
@@ -14,6 +14,9 @@ export interface QueryMod {
 export interface TradeQuery {
   body: unknown;
   mods: QueryMod[];
+  /** Stat filters inside the count group. Equipment filters such as evasion are separate. */
+  pool: number;
+  countMin: number;
 }
 
 /** One trade-site search body for a relax step. */
@@ -23,7 +26,7 @@ export function buildTradeQuery(
   selected: ParsedMod[],
   catalog: StatEntry[],
 ): TradeQuery {
-  const chosen = plan.modCount > 0 && plan.ratio > 0 ? selected.slice(0, plan.modCount) : [];
+  const chosen = plan.modCount > 0 && plan.ratio > 0 ? selected : [];
   const mods: QueryMod[] = [];
   const filters = [];
   const equipment: Record<string, unknown> = {};
@@ -48,9 +51,16 @@ export function buildTradeQuery(
     if (stat) filters.push({ id: stat.id, value: { min }, disabled: false });
   }
 
+  const pool = filters.length;
+  const countMin = Math.min(pool, plan.countMin ?? startingCountMin(pool));
+  // A rare is matched as "at least K of these mods". One unusual stat id cannot zero the search.
+  const statGroup =
+    item.rarity === "Unique" || pool === 0
+      ? { type: "and", filters }
+      : { type: "count", value: { min: countMin }, filters };
   const query: Record<string, unknown> = {
     status: { option: "available" },
-    stats: [{ type: "and", filters }],
+    stats: [statGroup],
   };
 
   if (item.rarity === "Unique" && item.name) query.name = item.name;
@@ -90,7 +100,7 @@ export function buildTradeQuery(
   if (Object.keys(mapFilters).length) grouped.map_filters = { filters: mapFilters };
   if (Object.keys(grouped).length) query.filters = grouped;
 
-  return { body: { query, sort: { price: "asc" } }, mods };
+  return { body: { query, sort: { price: "asc" } }, mods, pool, countMin: item.rarity === "Unique" ? pool : countMin };
 }
 
 function keepsExactLevel(mod: ParsedMod): boolean {

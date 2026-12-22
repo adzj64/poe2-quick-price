@@ -1,6 +1,5 @@
 import type { Category, ParsedItem, ParsedMod } from "./types";
 
-const MIN_SCORE = 50;
 /** Kept even when the search has to loosen. Resist-only leftovers are not this. */
 const ANCHOR_SCORE = 80;
 
@@ -21,26 +20,27 @@ export type ScoreItem = {
 };
 
 /**
- * Rank mods by what the slot pays for, then by tier (T1 above T5).
+ * Every real mod on the item, ranked by what the slot pays for.
  * Two or more elemental resists become one total-resistance pseudo.
- * The best added-damage line is kept; a much smaller second line is not.
+ * Light radius, stun threshold, thorns, and accuracy are left out.
  */
 export function selectMods(item: ScoreItem): RankedMod[] {
-  return rankMods(item).slice(0, 8);
+  return rankMods(item);
 }
 
-/** Every mod worth searching, before the search cap. */
+/** Every mod worth searching. The count filter decides how many must match. */
 export function rankMods(item: ScoreItem): RankedMod[] {
   // A socketed rune is not a unique roll. Pricing the unique on that rune skews the comps.
   const rolls = item.rarity === "Unique" ? item.mods.filter((mod) => mod.kind !== "rune") : item.mods;
-  const prepared = withPseudos(rolls);
-  let ranked = prepared
-    .map((mod) => scoreOne(item, mod))
-    .filter((mod) => mod.score >= MIN_SCORE);
-  ranked = demoteWeakerDamage(ranked);
+  const prepared = withPseudos(rolls).filter((mod) => !isDeadStat(mod));
+  const ranked = prepared.map((mod) => scoreOne(item, mod));
   ranked.push(...defenceMods(item));
   ranked.sort((a, b) => Number(b.protected) - Number(a.protected) || b.score - a.score);
   return ranked;
+}
+
+function isDeadStat(mod: ParsedMod): boolean {
+  return /light radius|stun threshold|thorns|accuracy/i.test(mod.pattern);
 }
 
 export function scoreMod(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMod): number {
@@ -172,25 +172,6 @@ function addedDamageScore(mod: ParsedMod, slot: string): number {
   const score = average >= 24 ? 96 : average >= 16 ? 86 : average >= 10 ? 68 : 42;
   if (slot !== "gloves" && slot !== "weapon" && slot !== "quiver" && slot !== "jewellery") return score - 20;
   return score;
-}
-
-/**
- * One flat damage line can be filler beside a much larger one.
- * Two or more attack flats are the item, including a smaller physical roll
- * next to fire and lightning, so they stay together.
- */
-function demoteWeakerDamage(mods: RankedMod[]): RankedMod[] {
-  const attacks = mods.filter((mod) => /adds # to #/i.test(mod.pattern) && /damage/i.test(mod.pattern));
-  if (attacks.length !== 2) return mods;
-  const best = Math.max(...attacks.map((mod) => mod.score));
-  return mods
-    .map((mod) => {
-      if (!attacks.includes(mod) || mod.score >= best * 0.65) return mod;
-      const average = mod.values.reduce((sum, value) => sum + value, 0) / Math.max(1, mod.values.length);
-      if (average >= 8) return mod;
-      return { ...mod, score: 30, anchor: false, protected: false };
-    })
-    .filter((mod) => mod.score >= MIN_SCORE);
 }
 
 function withPseudos(mods: ParsedMod[]): ParsedMod[] {

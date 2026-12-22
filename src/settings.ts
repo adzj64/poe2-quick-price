@@ -8,6 +8,7 @@ interface Snapshot {
   league: string;
   stashOverlay: boolean;
   version: string;
+  updateReady: boolean;
 }
 
 const PRESETS = ["Ctrl+D", "Mouse4", "Mouse5", "Ctrl+Shift+D", "Alt+D"];
@@ -63,8 +64,10 @@ async function boot() {
       <section>
         <h2>App</h2>
         <div>Version ${snap.version}</div>
+        <div class="muted">${snap.updateReady ? "Update ready. Restart to install." : "No update is waiting."}</div>
         <div class="row">
           <button type="button" id="update">Check for updates</button>
+          ${snap.updateReady ? `<button type="button" id="restart">Restart to update</button>` : ""}
           <button type="button" id="logs">Open logs folder</button>
         </div>
       </section>`;
@@ -105,7 +108,10 @@ async function boot() {
       void invoke("request_stash_scan");
     });
     document.querySelector("#update")?.addEventListener("click", () => {
-      void invoke("check_updates");
+      void invoke("check_updates").then(() => window.setTimeout(() => void refresh(), 1500));
+    });
+    document.querySelector("#restart")?.addEventListener("click", () => {
+      void invoke("install_update");
     });
     document.querySelector("#logs")?.addEventListener("click", () => {
       void invoke("open_logs");
@@ -113,6 +119,9 @@ async function boot() {
   }
 
   await listen("hotkey-changed", () => {
+    void refresh();
+  });
+  await listen("update-ready", () => {
     void refresh();
   });
   render();

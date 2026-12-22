@@ -62,7 +62,11 @@ export interface TradeSearch {
   plansTried: number;
   mods: QueryMod[];
   listings: ListingPrice[];
-  /** High means at least MIN_LISTINGS while every anchor mod was still required. */
+  /** How many count-filter mods had to match. */
+  countMin: number;
+  /** How many stat mods were in the count pool. */
+  pool: number;
+  /** High means at least MIN_LISTINGS while every mod in the pool was still required. */
   confidence: "high" | "low";
 }
 
@@ -101,42 +105,56 @@ export async function searchItem(options: {
   rates: Rates;
   catalog: StatEntry[];
   signal?: AbortSignal;
-  /** Extra T1/T2, damage, leech, or resist mods to add when the first search is too broad. */
-  tightenWith?: ParsedMod[];
 }): Promise<TradeSearch> {
-  let selected = options.selected;
-  const plans = buildRelaxPlans(selected).slice(0, MAX_SEARCHES);
-  let fallback: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number; confidence: "high" | "low" } | null =
-    null;
-  let last: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number } | null = null;
+  const selected = options.selected;
+  const base = buildRelaxPlans(selected)[0] ?? {
+    modCount: selected.length,
+    ratio: 0.9,
+    ilvlDelta: 99,
+    useQuality: true,
+    useSockets: true,
+    useCorruption: true,
+    useAltStats: false,
+  };
+  let countMin: number | undefined;
+  let ratio = 0.9;
+  let fallback: SearchStep | null = null;
+  let last: SearchStep | null = null;
 
-  for (let index = 0; index < plans.length; index++) {
+  for (let index = 0; index < MAX_SEARCHES; index++) {
     throwIfAborted(options.signal);
-    const plan = { ...plans[index], modCount: Math.min(plans[index].modCount, selected.length) };
-    if (index > 0 && plans[index].modCount > selected.length) plan.modCount = selected.length;
+    const plan: RelaxPlan = { ...base, modCount: selected.length, ratio, countMin, useSockets: index === 0, useCorruption: index === 0 };
     const built = buildTradeQuery(options.item, plan, selected, options.catalog);
-    const body = JSON.stringify(built.body);
-    const payload = await postSearch(options.league, body, options.http, options.limiter, options.signal);
+    if (countMin === undefined) countMin = built.countMin;
+    const payload = await postSearch(options.league, JSON.stringify(built.body), options.http, options.limiter, options.signal);
     const total = payload.total ?? payload.result?.length ?? 0;
-    last = { index, mods: built.mods, payload, total };
-    if (index === 0 && total > 200 && options.tightenWith?.length && index + 1 < MAX_SEARCHES) {
-      const extra = options.tightenWith.filter((mod) => !selected.some((kept) => kept.pattern === mod.pattern && kept.text === mod.text));
-      if (extra.length) {
-        selected = [...selected, ...extra].slice(0, 8);
-        plans[index + 1] = { ...plans[index + 1], modCount: selected.length, ratio: 0.9 };
-      }
-    }
-    if (payload.error || total <= 0) continue;
-    const droppedAnchor = selected.slice(plan.modCount).some((mod) => mod.anchor) || plan.useAltStats;
-    const confidence: "high" | "low" = !droppedAnchor && total >= MIN_LISTINGS ? "high" : "low";
-    const step = { index, mods: built.mods, payload, total, confidence };
-    if (total >= ENOUGH_LISTINGS && total <= 200) return await finishSearch(step, options, confidence);
-    if (total >= ENOUGH_LISTINGS && !(index === 0 && total > 200 && options.tightenWith?.length)) {
+    const confidence: "high" | "low" = built.countMin >= built.pool && total >= MIN_LISTINGS ? "high" : "low";
+    const step: SearchStep = { index, mods: built.mods, payload, total, confidence, countMin: built.countMin, pool: built.pool };
+    last = step;
+    const searchesLeft = index + 1 < MAX_SEARCHES;
+    if (!payload.error && total >= ENOUGH_LISTINGS && total <= 200) {
       return await finishSearch(step, options, confidence);
     }
-    if (!fallback) fallback = step;
+    if (!payload.error && total > 200 && built.countMin < built.pool && searchesLeft) {
+      if (!fallback) fallback = step;
+      countMin = built.pool;
+      continue;
+    }
+    if ((payload.error || total < ENOUGH_LISTINGS) && searchesLeft) {
+      const floor = built.pool >= 2 ? 2 : 1;
+      if (built.countMin > floor) {
+        countMin = built.countMin - 1;
+        continue;
+      }
+      if (ratio > 0.85) {
+        ratio = 0.85;
+        continue;
+      }
+    }
+    if (!payload.error && total > 0) return await finishSearch(step, options, confidence);
+    break;
   }
-  if (fallback) return await finishSearch(fallback, options, fallback.confidence);
+  if (fallback && fallback.total > 0) return await finishSearch(fallback, options, fallback.confidence);
   if (last) {
     return {
       queryId: last.payload.id ?? "",
@@ -147,13 +165,25 @@ export async function searchItem(options: {
       mods: last.mods,
       listings: [],
       confidence: "low",
+      countMin: last.countMin,
+      pool: last.pool,
     };
   }
   throw new TradeError("No comparable listings.", 0, "");
 }
 
+interface SearchStep {
+  index: number;
+  mods: QueryMod[];
+  payload: SearchResponse;
+  total: number;
+  confidence: "high" | "low";
+  countMin: number;
+  pool: number;
+}
+
 async function finishSearch(
-  step: { index: number; mods: QueryMod[]; payload: SearchResponse; total: number },
+  step: SearchStep,
   options: { http: HttpClient; limiter: RateLimiter; rates: Rates; league: string; signal?: AbortSignal },
   confidence: "high" | "low",
 ): Promise<TradeSearch> {
@@ -167,6 +197,8 @@ async function finishSearch(
     mods: step.mods,
     listings,
     confidence,
+    countMin: step.countMin,
+    pool: step.pool,
   };
 }
 

@@ -7,8 +7,10 @@ export interface RankedForRelax {
 }
 
 export interface RelaxPlan {
-  /** How many of the ranked mods to keep. 0 drops every mod. */
+  /** How many of the ranked mods to keep. Count searches keep every mod. */
   modCount: number;
+  /** How many of the count-filter mods must match. Omitted means the query picks N or N-1. */
+  countMin?: number;
   /** Minimum roll as a fraction of the item's value. 0.87 is about 85–90%. */
   ratio: number;
   /** Subtracted from item level. A large delta removes the item-level filter. */
@@ -27,24 +29,29 @@ export interface RelaxPlan {
 /** Rolls stay inside this floor. 15% attack speed becomes 14%, then 13%, not 11%. */
 export const MIN_ROLL_RATIO = 0.85;
 
+/** Four or more mods start one short of the full set, so one miss still matches. */
+export function startingCountMin(pool: number): number {
+  if (pool <= 0) return 0;
+  if (pool <= 3) return pool;
+  return pool - 1;
+}
+
 /**
- * Drop item level and filler first. Tier 1 and tier 2 rolls stay at 85–90%.
- * Protected mods (attack speed, a real flat-damage roll, a big resist total)
- * stay in every plan. An empty plan is only for an item with no mods.
+ * Keep every real mod. The first search asks for N or N-1 of them at about 90%.
+ * Later searches only change the count, then the roll floor. Mods are not dropped.
  */
 export function buildRelaxPlans(selected: RankedForRelax[]): RelaxPlan[] {
   const count = selected.length;
-  const guards = selected.filter((mod) => mod.protected).length;
-  const minKeep = count === 0 ? 0 : Math.max(guards, 1);
   const drafts: RelaxPlan[] = [];
   if (count === 0) {
     drafts.push(plan(0, 0, 99, false, false, false));
   } else {
-    // One realistic search, then at most two fallbacks. Item level is left off
-    // so a tight ilvl window cannot burn the search budget.
+    // countMin is filled in by the query from the stat filters that actually matched.
     drafts.push(plan(count, 0.9, 99, true, true, false));
-    if (minKeep < count) drafts.push(plan(minKeep, 0.9, 99, false, false, false));
-    drafts.push(plan(minKeep, MIN_ROLL_RATIO, 99, false, false, false));
+    const first = startingCountMin(count);
+    const looser = Math.max(count >= 2 ? 2 : 1, first - 1);
+    if (looser < first) drafts.push({ ...plan(count, 0.9, 99, false, false, false), countMin: looser });
+    drafts.push({ ...plan(count, MIN_ROLL_RATIO, 99, false, false, false), countMin: looser < first ? looser : first });
   }
   const unique: RelaxPlan[] = [];
   for (const step of drafts) {
@@ -78,6 +85,7 @@ function plan(
 function samePlan(a: RelaxPlan, b: RelaxPlan): boolean {
   return (
     a.modCount === b.modCount &&
+    a.countMin === b.countMin &&
     a.ratio === b.ratio &&
     a.ilvlDelta === b.ilvlDelta &&
     a.useQuality === b.useQuality &&

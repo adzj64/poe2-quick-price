@@ -77,7 +77,7 @@ describe("one real clipboard per slot", () => {
     expect(text("unique-focus.txt").length).toBeGreaterThan(0);
   });
 
-  it("prices Dragon Finger with the desecrated evasion and the T1 rarity, not intelligence", () => {
+  it("prices Dragon Finger with the desecrated evasion, the T1 rarity, and intelligence", () => {
     const item = read("ring-dragon-finger.txt");
     const selected = selectMods(item);
     const patterns = selected.map((mod) => mod.pattern);
@@ -86,7 +86,7 @@ describe("one real clipboard per slot", () => {
     expect(patterns.some((pattern) => /fire damage to attacks/i.test(pattern))).toBe(true);
     expect(patterns.some((pattern) => /total elemental resistance/i.test(pattern))).toBe(true);
     expect(selected.find((mod) => /total elemental resistance/i.test(mod.pattern))?.values).toEqual([63]);
-    expect(patterns.some((pattern) => /intelligence/i.test(pattern))).toBe(false);
+    expect(patterns.some((pattern) => /intelligence/i.test(pattern))).toBe(true);
     expect(selected.find((mod) => /evasion/i.test(mod.pattern))?.kind).toBe("desecrated");
     expect(selected.find((mod) => /rarity/i.test(mod.pattern))?.protected).toBe(true);
     const query = buildTradeQuery(item, buildRelaxPlans(selected)[0], selected, catalog);

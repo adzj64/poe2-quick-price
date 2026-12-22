@@ -992,6 +992,7 @@ struct SettingsSnapshot {
     league: String,
     stash_overlay: bool,
     version: String,
+    update_ready: bool,
 }
 
 #[tauri::command]
@@ -1003,6 +1004,7 @@ fn settings_snapshot(app: tauri::AppHandle) -> SettingsSnapshot {
         league: settings.league,
         stash_overlay: settings.stash_overlay,
         version: app.package_info().version.to_string(),
+        update_ready: PENDING_UPDATE.lock().ok().is_some_and(|slot| slot.is_some()),
     }
 }
 

@@ -5,7 +5,7 @@ import type { ParsedItem } from "./types";
 export type OverlayModel =
   | { kind: "idle" }
   | { kind: "loading"; note?: string }
-  | { kind: "error"; message: string; item?: ParsedItem; mods?: PriceQuote["mods"]; tradeUrl?: string }
+  | { kind: "error"; message: string; item?: ParsedItem; mods?: PriceQuote["mods"]; tradeUrl?: string; countMin?: number; pool?: number }
   | { kind: "quote"; quote: PriceQuote };
 
 export function renderOverlay(
@@ -21,7 +21,7 @@ export function renderOverlay(
       : model.kind === "loading"
         ? `<div class="status loading"><p class="kicker">PRICING</p><p class="big">${esc(model.note || "Checking the market…")}</p></div>`
         : model.kind === "error"
-          ? errorBody(model.message, model.item, model.mods, model.tradeUrl)
+          ? errorBody(model.message, model.item, model.mods, model.tradeUrl, model.countMin, model.pool)
           : quoteBody(model.quote);
   const update = updateReady
     ? `<button class="update" type="button" id="install-update">Update ready. Restart to install.</button>`
@@ -51,13 +51,21 @@ function idleBody(hotkey: string): string {
     <p class="status">No memory reading. One copy keystroke per press, and only while Path of Exile is focused.</p>`;
 }
 
-function errorBody(message: string, item?: ParsedItem, mods?: PriceQuote["mods"], tradeUrl?: string): string {
+function errorBody(
+  message: string,
+  item?: ParsedItem,
+  mods?: PriceQuote["mods"],
+  tradeUrl?: string,
+  countMin?: number,
+  pool?: number,
+): string {
   const title = item ? `<div class="item"><div class="name">${esc(item.name)}</div><div class="meta">${esc(item.baseType)} · ${esc(item.rarity)}</div></div>` : "";
+  const match = matchLine(countMin, pool);
   const filters = mods?.length
     ? `<ul class="mods">${mods.map((mod) => `<li><b>${esc(modFloor(mod))}</b> ${esc(mod.text)}</li>`).join("")}</ul>`
     : "";
   const link = tradeUrl ? `<footer><a id="open-trade" href="${esc(tradeUrl)}">Open trade</a></footer>` : "";
-  return `${title}<p class="status error">${esc(message)}</p>${filters}${link}`;
+  return `${title}<p class="status error">${esc(message)}</p>${match}${filters}${link}`;
 }
 
 function quoteBody(quote: PriceQuote): string {
@@ -76,6 +84,7 @@ function quoteBody(quote: PriceQuote): string {
             <div><span>Market</span>${esc(quote.low?.label ?? "")}</div>
           </div>`
         : "";
+  const match = matchLine(quote.countMin, quote.pool);
   const mods = quote.mods.length
     ? `<ul class="mods">${quote.mods
         .map((mod) => `<li><b>${esc(modFloor(mod))}</b> ${esc(mod.text)}</li>`)
@@ -97,10 +106,16 @@ function quoteBody(quote: PriceQuote): string {
       <div class="sub">${esc(formatSecondary(quote.listAt))}</div>
     </div>
     ${spread}
+    ${match}
     ${mods}
     ${counts}
     ${note}
     <footer><a id="open-trade" href="${esc(quote.tradeUrl)}">${linkLabel}</a></footer>`;
+}
+
+function matchLine(countMin?: number, pool?: number): string {
+  if (!countMin || !pool || pool < 1) return "";
+  return `<p class="status">Match &gt;= ${countMin} of ${pool}:</p>`;
 }
 
 function metaLine(item: ParsedItem): string {
