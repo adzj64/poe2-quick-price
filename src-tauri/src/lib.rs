@@ -27,6 +27,8 @@ static HOTKEY_CHECKS: Mutex<Vec<(String, CheckMenuItem<tauri::Wry>)>> = Mutex::n
 static PAUSE_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
 static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
 static BOUND_VK: AtomicU16 = AtomicU16::new(0);
+static STASH_ON: AtomicBool = AtomicBool::new(false);
+const STASH_HOTKEY: &str = "Ctrl+Shift+S";
 
 const HOTKEY_PRESETS: [&str; 7] = ["Ctrl+D", "Ctrl+Shift+D", "Alt+D", "Ctrl+E", "F2", "Mouse4", "Mouse5"];
 
@@ -492,6 +494,63 @@ fn refresh_tray(app: &tauri::AppHandle) {
     let _ = app.emit("hotkey-changed", hotkey_caption(&settings));
 }
 
+fn register_stash_hotkey(app: &tauri::AppHandle) {
+    if let Err(err) = app.global_shortcut().on_shortcut(STASH_HOTKEY, |app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            toggle_stash_overlay(app);
+        }
+    }) {
+        append_app_log(&format!("stash hotkey failed: {err}"));
+    }
+}
+
+fn toggle_stash_overlay(app: &tauri::AppHandle) {
+    let next = !STASH_ON.load(Ordering::SeqCst);
+    set_stash_visible(app, next);
+}
+
+fn set_stash_visible(app: &tauri::AppHandle, visible: bool) {
+    STASH_ON.store(visible, Ordering::SeqCst);
+    let show = visible && game_is_focused();
+    for label in ["badges", "stash"] {
+        if let Some(window) = app.get_webview_window(label) {
+            if show {
+                let _ = window.show();
+            } else {
+                let _ = window.hide();
+            }
+        }
+    }
+    let _ = app.emit("stash-overlay", visible);
+    append_app_log(if visible { "stash overlay on" } else { "stash overlay off" });
+}
+
+fn spawn_stash_focus_watch(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        if !STASH_ON.load(Ordering::SeqCst) {
+            continue;
+        }
+        let focused = game_is_focused();
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if !STASH_ON.load(Ordering::SeqCst) {
+                return;
+            }
+            for label in ["badges", "stash"] {
+                if let Some(window) = handle.get_webview_window(label) {
+                    if focused {
+                        let _ = window.show();
+                    } else {
+                        let _ = window.hide();
+                    }
+                }
+            }
+        });
+    });
+}
+
 fn register_hotkey(app: &tauri::AppHandle, hotkey: &str) -> Result<(), String> {
     app.global_shortcut()
         .on_shortcut(hotkey, |app, _shortcut, event| {
@@ -509,6 +568,7 @@ fn sync_hotkey(app: &tauri::AppHandle, previous: Option<&str>, startup: bool) {
     if let Err(err) = app.global_shortcut().unregister_all() {
         append_app_log(&format!("hotkey unregister failed: {err}"));
     }
+    register_stash_hotkey(app);
     if settings.paused {
         set_hotkey_status("hotkey paused");
         append_app_log("hotkey paused");
@@ -665,6 +725,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     hotkeys.append(&custom)?;
     let bind = MenuItem::with_id(app, "bind-menu", "Bind key...", true, None::<&str>)?;
     let stash = MenuItem::with_id(app, "stash", "Scan stash", true, None::<&str>)?;
+    let stash_overlay = MenuItem::with_id(app, "stash-overlay", "Stash overlay", true, None::<&str>)?;
     let pause = MenuItem::with_id(
         app,
         "pause",
@@ -680,7 +741,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         *slot = Some(update.clone());
     }
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&price, &show, &bind, &stash, &hotkeys, &pause, &update, &quit])?;
+    let menu = Menu::with_items(app, &[&price, &show, &bind, &stash, &stash_overlay, &hotkeys, &pause, &update, &quit])?;
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id("quick-price")
         .tooltip(tray_tooltip(&settings))
@@ -699,6 +760,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                     append_app_log("stash scan requested");
                     let _ = app.emit("stash-scan", ());
                 }
+                "stash-overlay" => toggle_stash_overlay(app),
                 "pause" => toggle_pause(app),
                 "update" => install_pending(true),
                 "show" => {
@@ -823,18 +885,54 @@ fn start_bind(app: tauri::AppHandle) {
 
 #[derive(Serialize)]
 struct CapturedFrame {
+    x: i32,
+    y: i32,
     width: u32,
     height: u32,
     rgb: Vec<u8>,
 }
 
 #[tauri::command]
+fn read_stash_cache() -> String {
+    std::fs::read_to_string(data_dir().join("stash-cache.json")).unwrap_or_default()
+}
+
+#[tauri::command]
+fn write_stash_cache(text: String) -> Result<(), String> {
+    if text.len() > 2_000_000 {
+        return Err("Stash cache is too large.".into());
+    }
+    create_dir_all(data_dir()).map_err(|err| err.to_string())?;
+    std::fs::write(data_dir().join("stash-cache.json"), text).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn set_stash_overlay(app: tauri::AppHandle, visible: bool) {
+    set_stash_visible(&app, visible);
+}
+
+#[tauri::command]
+fn place_stash_overlay(app: tauri::AppHandle, x: i32, y: i32, width: u32, height: u32) {
+    if let Some(badges) = app.get_webview_window("badges") {
+        let _ = badges.set_position(tauri::PhysicalPosition::new(x, y));
+        let _ = badges.set_size(tauri::PhysicalSize::new(width.max(1), height.max(1)));
+        let _ = badges.set_ignore_cursor_events(true);
+    }
+    if let Some(panel) = app.get_webview_window("stash") {
+        let panel_w = 300;
+        let left = x + width as i32 + 8;
+        let _ = panel.set_position(tauri::PhysicalPosition::new(left, y));
+        let _ = panel.set_size(tauri::PhysicalSize::new(panel_w, 640));
+    }
+}
+
+#[tauri::command]
 fn capture_game() -> Result<CapturedFrame, String> {
     #[cfg(windows)]
     {
-        let (width, height, rgb) = windows::capture_poe_rgb()?;
+        let (x, y, width, height, rgb) = windows::capture_poe_rgb()?;
         append_app_log(&format!("stash capture {width}x{height}"));
-        return Ok(CapturedFrame { width, height, rgb });
+        return Ok(CapturedFrame { x, y, width, height, rgb });
     }
     #[cfg(not(windows))]
     {
@@ -1081,8 +1179,8 @@ mod windows {
         GetAsyncKeyState(vk as i32) < 0
     }
 
-    /// Read-only capture of the Path of Exile client. Returns width, height, and RGB bytes.
-    pub fn capture_poe_rgb() -> Result<(u32, u32, Vec<u8>), String> {
+    /// Read-only capture of the Path of Exile client. Returns window origin, size, and RGB bytes.
+    pub fn capture_poe_rgb() -> Result<(i32, i32, u32, u32, Vec<u8>), String> {
         unsafe {
             let hwnd = find_poe_window();
             if hwnd.is_null() {
@@ -1141,7 +1239,7 @@ mod windows {
                 rgb.push(pixel[1]);
                 rgb.push(pixel[0]);
             }
-            Ok((width as u32, height as u32, rgb))
+            Ok((rect.left, rect.top, width as u32, height as u32, rgb))
         }
     }
 
@@ -1325,6 +1423,10 @@ pub fn run() {
             start_bind,
             finish_bind,
             capture_game,
+            read_stash_cache,
+            write_stash_cache,
+            set_stash_overlay,
+            place_stash_overlay,
             install_update
         ])
         .setup(|app| {
@@ -1338,6 +1440,10 @@ pub fn run() {
                 append_app_log(&format!("tray failed: {err}"));
             }
             install_hotkey(app.handle());
+            if let Some(badges) = app.get_webview_window("badges") {
+                let _ = badges.set_ignore_cursor_events(true);
+            }
+            spawn_stash_focus_watch(app.handle());
             spawn_update_checks(app.handle());
             if std::env::var("QUICK_PRICE_SHOW").ok().as_deref() == Some("1") {
                 append_app_log("show requested by QUICK_PRICE_SHOW");

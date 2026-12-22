@@ -81,6 +81,10 @@ Item text lives in `fixtures/items/`. It is real clipboard text from MIT-license
 
 `npm run live` hits the live league list, poe.ninja, and the trade search endpoint and writes `docs/live-output.txt`.
 
+## Stash overlay
+
+Tray **Stash overlay**, or **Ctrl+Shift+S**, opens a click-through badge window over the Path of Exile stash and a **WHOLE STASH** panel beside it. **Rescan tab** reads the open tab. If the tab is not the one just scanned, pick it in the panel and scan again. Each occupied fixed slot with a confirmed poe.ninja name gets a dark pill for `count × unit price`, in divines from 0.01 div and in exalted below that. The panel lists each supported currency tab (`?` until that tab is scanned), the grand total in divines and exalted, and the biggest stacks. Scans are saved in `%LOCALAPPDATA%\quick-price\stash-cache.json`. The badges and the panel hide when Path of Exile is not the focused window. Wildcard currency slots, and fixed slots whose item name is not confirmed, are left unpriced.
+
 ## Known gaps
 
 - Gear prices need `www.pathofexile.com` search and fetch. Static data (leagues, stat ids) is on `web.poecdn.com`, which answers without a browser check. The search endpoint can return HTTP 403 to datacenter addresses. The overlay then says the trade site blocked the request and records the status and headers in `%LOCALAPPDATA%\quick-price\trade.log`. From a home Windows PC it is the same public request.

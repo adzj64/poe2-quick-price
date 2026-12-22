@@ -138,7 +138,13 @@ async function installTauri() {
     show(shown);
   });
   await listen("stash-scan", () => {
-    void scanStash();
+    void invokeOverlayScan();
+  });
+  await listen<string>("stash-rescan", (event) => {
+    void scanStash(event.payload || "currency");
+  });
+  await listen<boolean>("stash-overlay", (event) => {
+    if (event.payload) void scanStash(stashTab);
   });
   await listen<{ current: string; version: string }>("update-ready", (event) => {
     const payload = event.payload;
@@ -148,26 +154,95 @@ async function installTauri() {
   });
 }
 
-async function scanStash() {
+let stashTab = "currency";
+let stashLeague = "";
+
+async function currentLeague(): Promise<string> {
+  const { parseNinjaLeagues, pickSoftcoreLeague } = await import("./leagues");
+  const response = await http.request("https://poe.ninja/poe2/api/economy/leagues", {
+    headers: { Accept: "application/json" },
+  });
+  if (response.status >= 400) throw new Error("Could not load the league list.");
+  return pickSoftcoreLeague(parseNinjaLeagues(JSON.parse(response.body)));
+}
+
+async function invokeOverlayScan() {
   if (!inTauri()) return;
   const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("set_stash_overlay", { visible: true });
+}
+
+async function scanStash(tabId: string) {
+  if (!inTauri()) return;
+  stashTab = tabId;
+  const { invoke } = await import("@tauri-apps/api/core");
+  const { emit } = await import("@tauri-apps/api/event");
   try {
-    const frame = await invoke<{ width: number; height: number; rgb: number[] }>("capture_game");
+    await emit("stash-status", "Scanning…");
+    const frame = await invoke<{ x: number; y: number; width: number; height: number; rgb: number[] }>("capture_game");
     const { layoutById } = await import("./stash/layouts");
     const { scanLayout } = await import("./stash/scan");
-    const layout = layoutById("currency")!;
+    const { cropPanel, locatePanel } = await import("./stash/locate");
+    const { emptyCache, priceSlots, tabTotal } = await import("./stash/value");
+    type StashCache = import("./stash/value").StashCache;
+    const layout = layoutById(tabId);
+    if (!layout) throw new Error("Pick a currency tab, then scan again.");
     const image = { width: frame.width, height: frame.height, data: Uint8Array.from(frame.rgb) };
-    const slots = scanLayout(image, layout);
-    const total = slots.reduce((sum, slot) => sum + slot.count, 0);
-    show({
-      kind: "error",
-      message: slots.length
-        ? `Stash scan read ${slots.length} currency slots, ${total} items. Pick the open tab if this is not the currency tab.`
-        : "Stash scan did not read a currency slot. Open the currency tab and scan again.",
+    const place = locatePanel(image, layout);
+    const panel = cropPanel(image, place);
+    const slots = scanLayout(panel, layout);
+    if (!stashLeague) {
+      stashLeague = league || (await currentLeague());
+    }
+    const priced = await priceSlots(slots, stashLeague, http);
+    const totals = tabTotal(priced.slots);
+    let cache: StashCache = emptyCache();
+    const saved = await invoke<string>("read_stash_cache");
+    if (saved) {
+      try {
+        cache = JSON.parse(saved) as StashCache;
+      } catch {
+        cache = emptyCache();
+      }
+    }
+    cache.league = stashLeague;
+    cache.tabs[layout.id] = {
+      id: layout.id,
+      label: layout.label,
+      scannedAt: new Date().toISOString(),
+      divine: totals.divine,
+      exalted: totals.exalted,
+      stacks: priced.slots,
+    };
+    await invoke("write_stash_cache", { text: JSON.stringify(cache) });
+    const badges = priced.slots
+      .filter((slot) => slot.label)
+      .map((slot) => ({
+        x: slot.x,
+        y: slot.y,
+        w: slot.w,
+        h: slot.h,
+        label: slot.label,
+      }));
+    await invoke("place_stash_overlay", {
+      x: frame.x + place.x,
+      y: frame.y + place.y,
+      width: place.width,
+      height: place.height,
     });
+    await emit("stash-badges", badges);
+    await emit("stash-cache", cache);
+    await emit("stash-tab", layout.id);
+    const named = priced.slots.filter((slot) => slot.label).length;
+    await emit(
+      "stash-status",
+      slots.length ? `${layout.label}: ${named} priced stacks.` : `No ${layout.label} slots read. Pick the open tab and rescan.`,
+    );
+    await invoke("app_log", { line: `stash scan ${layout.id} ${slots.length} slots ${named} priced` });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    show({ kind: "error", message });
+    await emit("stash-status", message);
+    await invoke("app_log", { line: `stash scan failed ${message}` });
   }
 }
 

@@ -23,6 +23,36 @@
         "skipTaskbar": false,
         "resizable": false,
         "shadow": false
+      },
+      {
+        "label": "badges",
+        "title": "Stash badges",
+        "url": "badges.html",
+        "width": 800,
+        "height": 800,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false
+      },
+      {
+        "label": "stash",
+        "title": "Whole stash",
+        "url": "stash.html",
+        "width": 300,
+        "height": 620,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "shadow": false,
+        "focus": false
       }
     ],
     "security": {

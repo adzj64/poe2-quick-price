@@ -38,6 +38,12 @@ export function formatPrice(exalted: number, divine: number): string {
   return `${trimNumber(exalted)} ex`;
 }
 
+/** Slot badges and stash totals: divines from 0.01 div, otherwise exalted. */
+export function formatBadge(divine: number, exalted: number): string {
+  if (divine >= 0.01) return `${trimNumber(divine)} div`;
+  return `${trimNumber(exalted)} ex`;
+}
+
 export function trimNumber(value: number): string {
   if (!Number.isFinite(value)) return "0";
   if (Math.abs(value) >= 100) return String(Math.round(value));

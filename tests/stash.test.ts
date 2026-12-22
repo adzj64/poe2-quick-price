@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import jpeg from "jpeg-js";
 import { describe, expect, it } from "vitest";
+import { formatBadge } from "../src/money";
 import { layoutById } from "../src/stash/layouts";
 import { readStackCount, type RgbImage } from "../src/stash/ocr";
 import { scanLayout } from "../src/stash/scan";
@@ -45,5 +46,17 @@ describe("stash stack counts", () => {
   it("reads one currency slot directly", () => {
     const image = load("currency.jpg");
     expect(readStackCount(image, { x: 22, y: 124, w: 118, h: 128 })).toBe(56);
+  });
+
+  it("names the currency slots Adam can price", () => {
+    const layout = layoutById("currency")!;
+    const names = layout.slots.map((slot) => slot.name);
+    expect(names).toEqual(expect.arrayContaining(["Divine Orb", "Vaal Orb", "Orb of Annulment", "Chaos Orb"]));
+    expect(names.every((name) => name.length > 0)).toBe(true);
+  });
+
+  it("formats a slot badge in divines from 0.01 div", () => {
+    expect(formatBadge(0.36, 109)).toBe("0.36 div");
+    expect(formatBadge(0.004, 1.2)).toBe("1.2 ex");
   });
 });
