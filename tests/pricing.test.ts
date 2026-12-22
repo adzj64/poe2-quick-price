@@ -341,23 +341,68 @@ describe("skull finger ring", () => {
       };
     };
     expect(body.query.filters?.type_filters?.filters?.category?.option).toBe("accessory.ring");
-    expect(body.query.stats[0].type).toBe("count");
-    expect(body.query.stats[0].filters.map((filter) => filter.id)).toEqual(
+    const required = body.query.stats.find((group) => group.type === "and");
+    const counted = body.query.stats.find((group) => group.type === "count");
+    expect(required?.filters.map((filter) => filter.id)).toEqual(
       expect.arrayContaining([
         "explicit.stat_3032590688",
         "explicit.stat_1573130764",
         "explicit.stat_4067062424",
         "explicit.stat_707457662",
-        "explicit.stat_3261801346",
-        "explicit.stat_328541901",
-        "implicit.stat_2891184298",
       ]),
     );
-    expect(body.query.stats[0].value.min).toBe(first.pool - 1);
+    expect(counted?.filters.map((filter) => filter.id)).toEqual(
+      expect.arrayContaining(["explicit.stat_3261801346", "explicit.stat_328541901", "implicit.stat_2891184298"]),
+    );
+    expect(counted?.value.min).toBe(3);
     expect(first.mods.find((mod) => /Physical Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(9);
     expect(first.mods.find((mod) => /Fire Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(25);
     expect(first.mods.find((mod) => /Lightning Damage/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(27);
     expect(first.mods.find((mod) => /Leech/i.test(mod.pattern))?.min).toBeGreaterThanOrEqual(6);
+  });
+});
+
+describe("stormbound chiming staff", () => {
+  it("keeps the granted skill, extra lightning damage, and life on kill on a magic staff", () => {
+    const item = read("staff-stormbound-chiming.txt");
+    expect(item.rarity).toBe("Magic");
+    expect(item.baseType).toBe("Chiming Staff");
+    expect(item.itemLevel).toBe(81);
+    expect(item.category).toBe("weapon");
+    const selected = selectMods(item);
+    const patterns = selected.map((mod) => mod.pattern);
+    expect(patterns).toEqual(
+      expect.arrayContaining([
+        "Grants Skill: Level # Sigil of Power",
+        "Gain #% of Damage as Extra Lightning Damage",
+        "Gain # Life per enemy killed",
+      ]),
+    );
+    const query = buildTradeQuery(item, buildRelaxPlans(selected)[0], selected, [
+      { id: "skill.sigil_of_power", text: "Grants Skill: Level # Sigil of Power", group: "skill" },
+      { id: "explicit.stat_3278136794", text: "Gain #% of Damage as Extra Lightning Damage", group: "explicit" },
+      { id: "explicit.stat_3695891184", text: "Gain # Life per enemy killed", group: "explicit" },
+    ]);
+    const body = query.body as {
+      query: {
+        filters?: { type_filters?: { filters?: { category?: { option?: string }; rarity?: { option?: string } } } };
+        stats: { type: string; value?: { min: number }; filters: { id: string; value: { min: number } }[] }[];
+      };
+    };
+    expect(body.query.filters?.type_filters?.filters?.category?.option).toBe("weapon.staff");
+    expect(body.query.filters?.type_filters?.filters?.rarity?.option).toBe("magic");
+    expect(body.query.stats[0].type).toBe("count");
+    expect(body.query.stats[0].filters.map((filter) => filter.id)).toEqual(
+      expect.arrayContaining([
+        "skill.sigil_of_power",
+        "explicit.stat_3278136794",
+        "explicit.stat_3695891184",
+      ]),
+    );
+    expect(body.query.stats[0].value?.min).toBe(3);
+    expect(query.mods.find((mod) => mod.statId === "skill.sigil_of_power")?.min).toBe(20);
+    expect(query.mods.find((mod) => mod.statId === "explicit.stat_3278136794")?.min).toBeGreaterThanOrEqual(52);
+    expect(query.mods.find((mod) => mod.statId === "explicit.stat_3695891184")?.min).toBeGreaterThanOrEqual(72);
   });
 });
 

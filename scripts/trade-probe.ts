@@ -40,7 +40,8 @@ async function probe(fixture: string) {
 async function main() {
   const gloom = await probe("gloves-gloom-fist-runed.txt");
   const skull = await probe("ring-skull-finger.txt");
-  const report = { league, checkedAt: new Date().toISOString(), gloom, skull };
+  const staff = await probe("staff-stormbound-chiming.txt");
+  const report = { league, checkedAt: new Date().toISOString(), gloom, skull, staff };
   writeFileSync(join(root, "docs/trade-probe.json"), JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report, null, 2));
   console.log(
@@ -49,12 +50,23 @@ async function main() {
   console.log(
     `Skull Finger: ${skull.total} listings, match >= ${skull.countMin} of ${skull.pool}, low ${skull.lowExalted} ex, median ${skull.medianExalted} ex`,
   );
+  console.log(
+    `Stormbound Chiming Staff: ${staff.total} listings, match >= ${staff.countMin} of ${staff.pool}, low ${staff.lowExalted} ex, median ${staff.medianExalted} ex`,
+  );
   if (gloom.total < 3) throw new Error(`Gloom Fist probe failed: total ${gloom.total}`);
   if (skull.total < 3) throw new Error(`Skull Finger probe failed: total ${skull.total}`);
   const divine = skull.prices.some((price) => /divine/i.test(price));
   if (!divine) throw new Error(`Skull Finger comps were not divine-priced: ${skull.prices.join(", ")}`);
   if ((skull.lowExalted ?? 0) < rates.exaltedPerDivine) {
     throw new Error(`Skull Finger low price was under 1 divine: ${skull.lowExalted} ex`);
+  }
+  if (staff.total < 3) throw new Error(`Stormbound Chiming Staff probe failed: total ${staff.total}`);
+  if (!staff.mods.some((mod) => /Extra Lightning Damage/i.test(mod))) {
+    throw new Error("Stormbound Chiming Staff search dropped extra lightning damage.");
+  }
+  const staffDivine = staff.prices.some((price) => /divine/i.test(price));
+  if (!staffDivine && (staff.lowExalted ?? 0) < 200) {
+    throw new Error(`Stormbound Chiming Staff comps were not about 1 divine: ${staff.prices.join(", ")}`);
   }
 }
 

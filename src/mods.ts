@@ -82,6 +82,10 @@ function scoreOne(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMo
     score = Math.max(score, 84);
   }
   if (has("spell damage") && (slot === "weapon" || slot === "jewellery" || slot === "focus")) score = Math.max(score, 86);
+  if (has("of damage as extra") && (has("lightning") || has("cold") || has("fire") || has("chaos"))) {
+    score = Math.max(score, slot === "weapon" || slot === "jewellery" || slot === "focus" ? 96 : 70);
+  }
+  if (has("life per enemy killed")) score = Math.max(score, 64);
 
   if (slot === "body" || slot === "helmet" || slot === "boots" || slot === "shield") {
     if (has("energy shield") || has("evasion") || has("increased armour") || has("to armour")) score = Math.max(score, 64);
@@ -147,7 +151,7 @@ function slotOf(itemClass: string): string {
   if (name.includes("shield") || name.includes("buckler") || name.includes("foc")) return "shield";
   if (name.includes("quiver")) return "quiver";
   if (name.includes("ring") || name.includes("amulet") || name.includes("belt")) return "jewellery";
-  if (/bow|crossbow|mace|axe|sword|spear|quarterstaff|staff|wand|sceptre|dagger|flail|claw/.test(name)) return "weapon";
+  if (/bow|crossbow|mace|axe|sword|spear|quarterstaff|quarterstaves|staff|staves|wand|sceptre|dagger|flail|claw/.test(name)) return "weapon";
   return "other";
 }
 

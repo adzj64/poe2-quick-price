@@ -28,7 +28,8 @@ export function buildTradeQuery(
 ): TradeQuery {
   const chosen = plan.modCount > 0 && plan.ratio > 0 ? selected : [];
   const mods: QueryMod[] = [];
-  const filters = [];
+  const filters: { id: string; value: { min: number }; disabled: boolean }[] = [];
+  const filterScores: number[] = [];
   const equipment: Record<string, unknown> = {};
   for (const mod of chosen) {
     const rolled = searchedRoll(mod);
@@ -48,19 +49,34 @@ export function buildTradeQuery(
       : matchStat(mod.pattern, mod.kind, item.category, catalog);
     if (plan.useAltStats && stat) stat = altStat(stat, mod.pattern, catalog) ?? stat;
     mods.push({ text: mod.text, pattern: mod.pattern, statId: stat?.id, min, kind: mod.kind });
-    if (stat) filters.push({ id: stat.id, value: { min }, disabled: false });
+    if (stat) {
+      filters.push({ id: stat.id, value: { min }, disabled: false });
+      filterScores.push("score" in mod && typeof mod.score === "number" ? mod.score : 1);
+    }
   }
 
   const pool = filters.length;
-  const countMin = Math.min(pool, plan.countMin ?? startingCountMin(pool));
-  // A rare is matched as "at least K of these mods". One unusual stat id cannot zero the search.
-  const statGroup =
-    item.rarity === "Unique" || pool === 0
-      ? { type: "and", filters }
-      : { type: "count", value: { min: countMin }, filters };
+  // Score-0 lines such as a ring's attributes stay in the search, but they cannot
+  // stand in for the damage and leech rolls. Those stay required, and the count
+  // applies to the filler. Otherwise every real mod is in one count group.
+  const filler = filters.filter((_, index) => filterScores[index] === 0);
+  const required = filters.filter((_, index) => filterScores[index] !== 0);
+  const split = item.rarity !== "Unique" && filler.length > 0 && required.length >= 2 && pool >= 4;
+  const countFilters = split ? filler : filters;
+  const countPool = countFilters.length;
+  const countMin = Math.min(countPool, plan.countMin ?? startingCountMin(countPool));
+  const stats: Record<string, unknown>[] = [];
+  if (item.rarity === "Unique" || countPool === 0) {
+    stats.push({ type: "and", filters });
+  } else if (split) {
+    stats.push({ type: "and", filters: required });
+    stats.push({ type: "count", value: { min: countMin }, filters: countFilters });
+  } else {
+    stats.push({ type: "count", value: { min: countMin }, filters });
+  }
   const query: Record<string, unknown> = {
     status: { option: "available" },
-    stats: [statGroup],
+    stats,
   };
 
   if (item.rarity === "Unique" && item.name) query.name = item.name;
@@ -100,7 +116,12 @@ export function buildTradeQuery(
   if (Object.keys(mapFilters).length) grouped.map_filters = { filters: mapFilters };
   if (Object.keys(grouped).length) query.filters = grouped;
 
-  return { body: { query, sort: { price: "asc" } }, mods, pool, countMin: item.rarity === "Unique" ? pool : countMin };
+  return {
+    body: { query, sort: { price: "asc" } },
+    mods,
+    pool: split ? countPool : pool,
+    countMin: item.rarity === "Unique" ? pool : countMin,
+  };
 }
 
 function keepsExactLevel(mod: ParsedMod): boolean {
@@ -141,10 +162,12 @@ export function tradeCategory(itemClass: string): string | undefined {
   if (name.includes("waystone")) return "map.waystone";
   if (name.includes("crossbow")) return "weapon.crossbow";
   if (name.includes("bow")) return "weapon.bow";
-  if (name.includes("quarterstaff") || name.includes("warstaff")) return "weapon.warstaff";
+  if (name.includes("quarterstaff") || name.includes("quarterstaves") || name.includes("warstaff") || name.includes("warstaves")) {
+    return "weapon.warstaff";
+  }
   if (name.includes("wand")) return "weapon.wand";
   if (name.includes("sceptre")) return "weapon.sceptre";
-  if (name.includes("staff")) return "weapon.staff";
+  if (name.includes("staff") || name.includes("staves")) return "weapon.staff";
   if (name.includes("claw")) return "weapon.claw";
   if (name.includes("dagger")) return "weapon.dagger";
   if (name.includes("spear")) return "weapon.spear";

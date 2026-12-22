@@ -287,7 +287,7 @@ export function categoryOf(item: Pick<ParsedItem, "itemClass" | "rarity" | "stac
   if (/ring|amulet|belt/.test(name)) return "jewellery";
   if (name.includes("jewel")) return "jewel";
   if (name.includes("quiver")) return "weapon";
-  if (/bow|crossbow|mace|axe|sword|spear|quarterstaff|staff|wand|sceptre|dagger|flail|talisman|claw/.test(name)) {
+  if (/bow|crossbow|mace|axe|sword|spear|quarterstaff|quarterstaves|staff|staves|wand|sceptre|dagger|flail|talisman|claw/.test(name)) {
     return "weapon";
   }
   if (/body|helmet|glove|boot|shield|foci|focus|buckler|armour/.test(name)) return "armour";

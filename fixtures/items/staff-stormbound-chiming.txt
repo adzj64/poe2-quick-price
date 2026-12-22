@@ -1,0 +1,16 @@
+Item Class: Staves
+Rarity: Magic
+Stormbound Chiming Staff of Legend
+--------
+Staff
+--------
+Requires: Level 64, 46 Int
+--------
+Item Level: 81
+--------
+Grants Skill: Level 20 Sigil of Power
+--------
+{ Prefix Modifier "Stormbound" (Tier: 1) — Damage, Lightning }
+Gain 58% of Damage as Extra Lightning Damage
+{ Suffix Modifier "of Legend" (Tier: 1) — Life }
+Gain 81 Life per enemy killed
