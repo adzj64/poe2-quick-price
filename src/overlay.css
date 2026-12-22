@@ -39,6 +39,11 @@ header {
   font-weight: 700;
 }
 
+.hotkey {
+  color: #8d7b5c;
+  font-size: 11px;
+}
+
 .update {
   display: block;
   width: calc(100% - 20px);

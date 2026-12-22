@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -19,6 +19,29 @@ static APP_LOG: Mutex<()> = Mutex::new(());
 static HOTKEY_STATUS: Mutex<String> = Mutex::new(String::new());
 static COPY_BUSY: AtomicBool = AtomicBool::new(false);
 static UPDATE_ITEM: Mutex<Option<tauri::menu::MenuItem<tauri::Wry>>> = Mutex::new(None);
+static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
+    hotkey: String::new(),
+    paused: false,
+});
+static HOTKEY_CHECKS: Mutex<Vec<(String, CheckMenuItem<tauri::Wry>)>> = Mutex::new(Vec::new());
+static PAUSE_ITEM: Mutex<Option<MenuItem<tauri::Wry>>> = Mutex::new(None);
+
+const HOTKEY_PRESETS: [&str; 5] = ["Ctrl+D", "Ctrl+Shift+D", "Alt+D", "Ctrl+E", "F2"];
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Settings {
+    hotkey: String,
+    paused: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            hotkey: "Ctrl+D".into(),
+            paused: false,
+        }
+    }
+}
 
 struct PendingUpdate {
     update: Update,
@@ -26,8 +49,6 @@ struct PendingUpdate {
 }
 
 static PENDING_UPDATE: Mutex<Option<PendingUpdate>> = Mutex::new(None);
-
-const HOTKEY: &str = "Ctrl+D";
 
 #[derive(Deserialize)]
 struct HttpReq {
@@ -303,29 +324,216 @@ fn copy_hovered_item(app: &tauri::AppHandle) -> String {
     String::new()
 }
 
+fn settings_path() -> PathBuf {
+    data_dir().join("settings.json")
+}
+
+fn normalize_settings(mut settings: Settings) -> Settings {
+    if !HOTKEY_PRESETS.iter().any(|preset| *preset == settings.hotkey) {
+        settings.hotkey = "Ctrl+D".into();
+    }
+    settings
+}
+
+fn load_settings() -> Settings {
+    let settings = std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+        .map(normalize_settings)
+        .unwrap_or_default();
+    save_settings(&settings);
+    settings
+}
+
+fn save_settings(settings: &Settings) {
+    if create_dir_all(data_dir()).is_err() {
+        return;
+    }
+    if let Ok(text) = serde_json::to_string_pretty(settings) {
+        if let Err(err) = std::fs::write(settings_path(), text) {
+            append_app_log(&format!("settings save failed: {err}"));
+        }
+    }
+}
+
+fn current_settings() -> Settings {
+    SETTINGS.lock().map(|settings| settings.clone()).unwrap_or_default()
+}
+
+fn hotkey_caption(settings: &Settings) -> String {
+    if settings.paused {
+        "Paused".into()
+    } else {
+        settings.hotkey.clone()
+    }
+}
+
+fn tray_tooltip(settings: &Settings) -> String {
+    if settings.paused {
+        "QUICK PRICE (Paused)".into()
+    } else {
+        format!("QUICK PRICE ({})", settings.hotkey)
+    }
+}
+
+fn refresh_tray(app: &tauri::AppHandle) {
+    let settings = current_settings();
+    if let Some(tray) = app.tray_by_id("quick-price") {
+        let _ = tray.set_tooltip(Some(tray_tooltip(&settings)));
+    }
+    if let Ok(checks) = HOTKEY_CHECKS.lock() {
+        for (preset, item) in checks.iter() {
+            let _ = item.set_checked(!settings.paused && preset == &settings.hotkey);
+        }
+    }
+    if let Ok(slot) = PAUSE_ITEM.lock() {
+        if let Some(item) = slot.as_ref() {
+            let _ = item.set_text(if settings.paused { "Resume hotkey" } else { "Pause hotkey" });
+        }
+    }
+    let _ = app.emit("hotkey-changed", hotkey_caption(&settings));
+}
+
+fn register_hotkey(app: &tauri::AppHandle, hotkey: &str) -> Result<(), String> {
+    app.global_shortcut()
+        .on_shortcut(hotkey, |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                request_price(app, "hotkey");
+            }
+        })
+        .map_err(|err| err.to_string())
+}
+
+fn sync_hotkey(app: &tauri::AppHandle, previous: Option<&str>, startup: bool) {
+    let settings = current_settings();
+    if let Err(err) = app.global_shortcut().unregister_all() {
+        append_app_log(&format!("hotkey unregister failed: {err}"));
+    }
+    if settings.paused {
+        set_hotkey_status("hotkey paused");
+        append_app_log("hotkey paused");
+        refresh_tray(app);
+        return;
+    }
+    match register_hotkey(app, &settings.hotkey) {
+        Ok(()) => {
+            let status = format!("hotkey registered {}", settings.hotkey);
+            set_hotkey_status(&status);
+            append_app_log(&status);
+        }
+        Err(err) => {
+            let message = format!("hotkey failed: {err}");
+            set_hotkey_status(&message);
+            append_app_log(&message);
+            if let Some(prev) = previous {
+                if prev != settings.hotkey {
+                    if let Ok(mut slot) = SETTINGS.lock() {
+                        slot.hotkey = prev.to_string();
+                    }
+                    save_settings(&current_settings());
+                    if register_hotkey(app, prev).is_ok() {
+                        let status = format!("hotkey registered {prev}");
+                        set_hotkey_status(&status);
+                        append_app_log(&format!("hotkey restored {prev}"));
+                    }
+                }
+            }
+            if startup {
+                reveal(app);
+                let _ = app.emit("hotkey-failed", message);
+            }
+        }
+    }
+    refresh_tray(app);
+}
+
+fn set_hotkey(app: &tauri::AppHandle, hotkey: &str) {
+    if !HOTKEY_PRESETS.iter().any(|preset| *preset == hotkey) {
+        append_app_log(&format!("ignored unknown hotkey {hotkey}"));
+        return;
+    }
+    let previous = current_settings().hotkey;
+    if let Ok(mut slot) = SETTINGS.lock() {
+        slot.hotkey = hotkey.to_string();
+        slot.paused = false;
+    }
+    save_settings(&current_settings());
+    append_app_log(&format!("hotkey set {hotkey}"));
+    sync_hotkey(app, Some(&previous), false);
+}
+
+fn toggle_pause(app: &tauri::AppHandle) {
+    if let Ok(mut slot) = SETTINGS.lock() {
+        slot.paused = !slot.paused;
+    }
+    let settings = current_settings();
+    save_settings(&settings);
+    append_app_log(if settings.paused { "hotkey pause" } else { "hotkey resume" });
+    sync_hotkey(app, None, false);
+}
+
 fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let settings = current_settings();
     let price = MenuItem::with_id(app, "price", "Price clipboard", true, None::<&str>)?;
     let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
+    let mut checks = Vec::new();
+    let mut check_refs: Vec<CheckMenuItem<tauri::Wry>> = Vec::new();
+    for preset in HOTKEY_PRESETS {
+        let item = CheckMenuItem::with_id(
+            app,
+            format!("hotkey:{preset}"),
+            preset,
+            true,
+            !settings.paused && settings.hotkey == preset,
+            None::<&str>,
+        )?;
+        checks.push((preset.to_string(), item.clone()));
+        check_refs.push(item);
+    }
+    if let Ok(mut slot) = HOTKEY_CHECKS.lock() {
+        *slot = checks;
+    }
+    let hotkey_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
+        check_refs.iter().map(|item| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>).collect();
+    let hotkeys = Submenu::with_items(app, "Hotkey", true, &hotkey_items)?;
+    let pause = MenuItem::with_id(
+        app,
+        "pause",
+        if settings.paused { "Resume hotkey" } else { "Pause hotkey" },
+        true,
+        None::<&str>,
+    )?;
+    if let Ok(mut slot) = PAUSE_ITEM.lock() {
+        *slot = Some(pause.clone());
+    }
     let update = MenuItem::with_id(app, "update", "Up to date", false, None::<&str>)?;
     if let Ok(mut slot) = UPDATE_ITEM.lock() {
         *slot = Some(update.clone());
     }
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&price, &show, &update, &quit])?;
+    let menu = Menu::with_items(app, &[&price, &show, &hotkeys, &pause, &update, &quit])?;
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id("quick-price")
-        .tooltip("QUICK PRICE")
+        .tooltip(tray_tooltip(&settings))
         .icon(icon)
         .menu(&menu)
-        .on_menu_event(|app, event| match event.id.0.as_str() {
-            "price" => request_price(app, "tray"),
-            "update" => install_pending(true),
-            "show" => {
-                append_app_log("tray show");
-                reveal(app);
+        .on_menu_event(|app, event| {
+            let id = event.id.0.as_str();
+            if let Some(hotkey) = id.strip_prefix("hotkey:") {
+                set_hotkey(app, hotkey);
+                return;
             }
-            "quit" => app.exit(0),
-            _ => {}
+            match id {
+                "price" => request_price(app, "tray"),
+                "pause" => toggle_pause(app),
+                "update" => install_pending(true),
+                "show" => {
+                    append_app_log("tray show");
+                    reveal(app);
+                }
+                "quit" => app.exit(0),
+                _ => {}
+            }
         })
         .build(app)?;
     append_app_log("tray ready");
@@ -333,24 +541,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 fn install_hotkey(app: &tauri::AppHandle) {
-    let registered = app.global_shortcut().on_shortcut(HOTKEY, |app, _shortcut, event| {
-        if event.state == ShortcutState::Pressed {
-            request_price(app, "hotkey");
-        }
-    });
-    match registered {
-        Ok(()) => {
-            set_hotkey_status("hotkey registered Ctrl+D");
-            append_app_log("hotkey registered Ctrl+D");
-        }
-        Err(err) => {
-            let message = format!("hotkey failed: {err}");
-            set_hotkey_status(&message);
-            append_app_log(&message);
-            reveal(app);
-            let _ = app.emit("hotkey-failed", message);
-        }
-    }
+    sync_hotkey(app, None, true);
 }
 
 #[tauri::command]
@@ -439,6 +630,11 @@ fn install_update() {
 #[tauri::command]
 fn startup_status() -> String {
     HOTKEY_STATUS.lock().map(|status| status.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn hotkey_label() -> String {
+    hotkey_caption(&current_settings())
 }
 
 #[tauri::command]
@@ -533,7 +729,8 @@ mod windows {
     };
     use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_MENU,
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL, VK_F2,
+        VK_LSHIFT, VK_MENU, VK_RSHIFT, VK_SHIFT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetDesktopWindow, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible,
@@ -589,8 +786,23 @@ mod windows {
     }
 
     /// One chord: Ctrl+Alt+C. That is the game's advanced item copy.
+    /// The price hotkey may still be held (Ctrl+Shift+D, Alt+D, Ctrl+E, F2).
+    /// Shift left down turns the chord into Ctrl+Shift+Alt+C, which the game ignores.
     pub fn send_ctrl_alt_c() -> bool {
         unsafe {
+            let release = [
+                key_input(VK_SHIFT, KEYEVENTF_KEYUP),
+                key_input(VK_LSHIFT, KEYEVENTF_KEYUP),
+                key_input(VK_RSHIFT, KEYEVENTF_KEYUP),
+                key_input(0x44u16, KEYEVENTF_KEYUP),
+                key_input(0x45u16, KEYEVENTF_KEYUP),
+                key_input(VK_F2, KEYEVENTF_KEYUP),
+            ];
+            let released = SendInput(release.len() as u32, release.as_ptr(), size_of::<INPUT>() as i32);
+            if released != release.len() as u32 {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
             let inputs = [
                 key_input(VK_CONTROL, 0),
                 key_input(VK_MENU, 0),
@@ -695,10 +907,15 @@ pub fn run() {
             cursor_position,
             app_log,
             startup_status,
+            hotkey_label,
             install_update
         ])
         .setup(|app| {
             append_app_log("startup");
+            let settings = load_settings();
+            if let Ok(mut slot) = SETTINGS.lock() {
+                *slot = settings;
+            }
             if let Err(err) = install_tray(app.handle()) {
                 append_app_log(&format!("tray failed: {err}"));
             }

@@ -18,3 +18,4 @@ items are game text, not either project's code.
 are the owner's items, written in that same advanced-copy layout from the
 tooltip and the Exiled Exchange 2 panel. They are not raw clipboard dumps.
 `currency-collarbone.txt` is the stackable Abyss bone from the same session.
+`unique-flame-of-hope.txt` is the owner's unique Tribal Bow from the 22 Dec 2026 home test, written in the same advanced-copy layout. It is not a raw clipboard dump.

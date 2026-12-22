@@ -28,7 +28,9 @@ export function buildTradeQuery(
   const filters = [];
   const equipment: Record<string, unknown> = {};
   for (const mod of chosen) {
-    const min = scaledMin(mod.values[mod.pattern.startsWith("equipment.") ? 0 : 0] ?? 0, plan.ratio);
+    const rolled = mod.values[0] ?? 0;
+    // Granted skill levels and +level of skills are exact. Scaling 18 down to 16 prices the wrong roll.
+    const min = keepsExactLevel(mod) ? Math.round(rolled) : scaledMin(rolled, plan.ratio);
     if (min <= 0) continue;
     if (mod.pattern === "equipment.ev" || mod.pattern === "equipment.ar" || mod.pattern === "equipment.es") {
       const id = mod.pattern.split(".")[1];
@@ -81,6 +83,10 @@ export function buildTradeQuery(
   if (Object.keys(grouped).length) query.filters = grouped;
 
   return { body: { query, sort: { price: "asc" } }, mods };
+}
+
+function keepsExactLevel(mod: ParsedMod): boolean {
+  return mod.kind === "skill" || /grants skill:/i.test(mod.pattern) || /level of all/i.test(mod.pattern);
 }
 
 function tradeType(item: ParsedItem): string | undefined {

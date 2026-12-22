@@ -7,7 +7,8 @@ export type ModKind =
   | "crafted"
   | "desecrated"
   | "fractured"
-  | "unique";
+  | "unique"
+  | "skill";
 
 export type Category =
   | "weapon"

@@ -25,6 +25,7 @@ export function parseItem(raw: string): ParsedItem | null {
   for (const line of header) {
     if (line.startsWith("Item Class:")) itemClass = line.slice("Item Class:".length).trim();
     else if (line.startsWith("Rarity:")) rarity = line.slice("Rarity:".length).trim();
+    else if (grantedSkillMod(line)) continue;
     else names.push(line);
   }
   if (!rarity) return null;
@@ -63,6 +64,12 @@ export function parseItem(raw: string): ParsedItem | null {
   item.category = categoryOf(item);
   item.stackable = isStackable(item);
   if (item.category === "stackable") item.category = "stackable";
+  for (const line of text.split("\n")) {
+    const grant = grantedSkillMod(line.trim());
+    if (grant && !item.mods.some((mod) => mod.pattern === grant.pattern && mod.values[0] === grant.values[0])) {
+      item.mods.push(grant);
+    }
+  }
   return item;
 }
 
@@ -176,8 +183,13 @@ function parseModLines(lines: string[]): ParsedMod[] {
       tier = tierMatch ? Number(tierMatch[1]) : undefined;
       continue;
     }
-    if (/^note:/i.test(line) || /^grants skill:/i.test(line)) continue;
+    if (/^note:/i.test(line)) continue;
     if (/levels from gem/i.test(line) || /from global modifiers/i.test(line)) continue;
+    const grant = grantedSkillMod(line, tier);
+    if (grant) {
+      mods.push(grant);
+      continue;
+    }
     const tagged = consumeTag(line);
     const mod = lineToMod(tagged.line, tagged.tag ?? kind, tier);
     if (mod) mods.push(mod);
@@ -205,6 +217,29 @@ function consumeTag(line: string): { line: string; tag?: ModKind } {
   return {
     line: line.slice(0, match.index).trim(),
     tag: match[1].toLowerCase() as ModKind,
+  };
+}
+
+/**
+ * Trade skill stats are `Grants Skill: Level # <Skill>`.
+ * A clipboard line may also say `Grants Level 18 Blazing Vortex`.
+ * The level is kept as an integer. Roll ranges are removed first.
+ */
+export function grantedSkillMod(raw: string, tier?: number): ParsedMod | null {
+  const tagged = consumeTag(raw.trim());
+  let line = tagged.line.replace(/\([^)]*\d[^)]*\)/g, "").replace(/\s+/g, " ").trim();
+  const match =
+    /^grants skill:\s*level\s+(\d+)\s+(.+)$/i.exec(line) || /^grants level\s+(\d+)\s+(.+)$/i.exec(line);
+  if (!match) return null;
+  const level = Number(match[1]);
+  const name = match[2].replace(/\s+skill$/i, "").trim();
+  if (!name || !Number.isInteger(level) || level <= 0) return null;
+  return {
+    text: `Grants Skill: Level ${level} ${name}`,
+    pattern: `Grants Skill: Level # ${name}`,
+    values: [level],
+    kind: "skill",
+    tier,
   };
 }
 

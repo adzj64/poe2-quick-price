@@ -14,6 +14,7 @@ export type ScoreItem = {
   itemClass: string;
   category: Category;
   mods: ParsedMod[];
+  rarity?: string;
   evasion?: number;
   armour?: number;
   energyShield?: number;
@@ -25,7 +26,9 @@ export type ScoreItem = {
  * The best added-damage line is kept; a much smaller second line is not.
  */
 export function selectMods(item: ScoreItem): RankedMod[] {
-  const prepared = withPseudos(item.mods);
+  // A socketed rune is not a unique roll. Pricing the unique on that rune skews the comps.
+  const rolls = item.rarity === "Unique" ? item.mods.filter((mod) => mod.kind !== "rune") : item.mods;
+  const prepared = withPseudos(rolls);
   let ranked = prepared
     .map((mod) => scoreOne(item, mod))
     .filter((mod) => mod.score >= MIN_SCORE);
@@ -54,6 +57,7 @@ function scoreOne(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMo
   if (has("maximum life") && !has("minion")) score = Math.max(score, slot === "body" || slot === "jewellery" ? 96 : 88);
   if (has("to spirit") || has("increased spirit")) score = Math.max(score, 84);
   if (has("level of all")) score = Math.max(score, 98);
+  if (mod.kind === "skill" || pattern.startsWith("grants skill:")) score = Math.max(score, 120);
   if (has("maximum mana")) score = Math.max(score, 32);
 
   if (has("movement speed") && slot === "boots") score = Math.max(score, 100);
@@ -100,6 +104,7 @@ function scoreOne(item: Pick<ScoreItem, "itemClass" | "category">, mod: ParsedMo
 /** Mods a buyer pays for. See docs/slot-weights.md. Resist totals are anchors, not guards. */
 function isProtected(slot: string, pattern: string, mod: ParsedMod, score: number): boolean {
   if (mod.kind === "desecrated" || mod.kind === "crafted") return true;
+  if (mod.kind === "skill" || /^grants skill:/i.test(pattern)) return true;
   if (/^#% increased attack speed$/.test(pattern)) return slot === "gloves" || slot === "weapon" || slot === "quiver" || slot === "jewel";
   if (/^adds # to # .*damage to attacks$/.test(pattern) && score >= 80) return true;
   if (/^# to level of all /.test(pattern)) return true;

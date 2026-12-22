@@ -15,10 +15,11 @@ let http: HttpClient = fetchClient();
 let busy = false;
 let updateReady = false;
 let shown: OverlayModel = { kind: "idle" };
+let hotkeyLabel = "Ctrl+D";
 
 function show(model: OverlayModel) {
   shown = model;
-  app.innerHTML = renderOverlay(model, league, updateReady);
+  app.innerHTML = renderOverlay(model, league, updateReady, hotkeyLabel);
   document.querySelector("#close")?.addEventListener("click", () => hide());
   document.querySelector("#install-update")?.addEventListener("click", () => {
     void installUpdate();
@@ -105,11 +106,13 @@ async function installTauri() {
       }),
   };
   await invoke("app_log", { line: "webview ready" });
+  hotkeyLabel = (await invoke<string>("hotkey_label")) || hotkeyLabel;
+  show(shown);
   const status = await invoke<string>("startup_status");
   if (status.startsWith("hotkey failed")) {
     show({
       kind: "error",
-      message: `Ctrl+D is not registered (${status}). Use the tray icon menu: Price clipboard.`,
+      message: `${hotkeyLabel} is not registered (${status}). Use the tray icon menu: Price clipboard.`,
     });
   }
   await listen<string>("price-request", (event) => {
@@ -118,8 +121,12 @@ async function installTauri() {
   await listen<string>("hotkey-failed", (event) => {
     show({
       kind: "error",
-      message: `Ctrl+D is not registered (${event.payload}). Use the tray icon menu: Price clipboard.`,
+      message: `${hotkeyLabel} is not registered (${event.payload}). Use the tray icon menu: Price clipboard.`,
     });
+  });
+  await listen<string>("hotkey-changed", (event) => {
+    hotkeyLabel = event.payload || hotkeyLabel;
+    show(shown);
   });
   await listen<{ current: string; version: string }>("update-ready", (event) => {
     const payload = event.payload;

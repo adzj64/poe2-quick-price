@@ -7,10 +7,10 @@ export type OverlayModel =
   | { kind: "error"; message: string; item?: ParsedItem }
   | { kind: "quote"; quote: PriceQuote };
 
-export function renderOverlay(model: OverlayModel, league: string, updateReady = false): string {
+export function renderOverlay(model: OverlayModel, league: string, updateReady = false, hotkey = "Ctrl+D"): string {
   const body =
     model.kind === "idle"
-      ? idleBody()
+      ? idleBody(hotkey)
       : model.kind === "loading"
         ? `<div class="status loading"><p class="kicker">PRICING</p><p class="big">Checking the market…</p></div>`
         : model.kind === "error"
@@ -22,6 +22,7 @@ export function renderOverlay(model: OverlayModel, league: string, updateReady =
   return `<section class="card">
     <header>
       <div class="brand">QUICK PRICE</div>
+      <div class="hotkey">${esc(hotkey)}</div>
       <div class="league">${esc(league || "League")}</div>
       <button class="close" type="button" id="close" aria-label="Close">×</button>
     </header>
@@ -30,9 +31,11 @@ export function renderOverlay(model: OverlayModel, league: string, updateReady =
   </section>`;
 }
 
-function idleBody(): string {
+function idleBody(hotkey: string): string {
+  const paused = hotkey === "Paused";
+  const prompt = paused ? "Hotkey paused" : `Hover an item, press ${esc(hotkey)}`;
   return `<div class="item">
-      <div class="name">Hover an item, press Ctrl+D</div>
+      <div class="name">${prompt}</div>
       <div class="meta">While the game is focused, that sends one advanced copy and prices it. The window opens in the centre of the game's monitor.</div>
     </div>
     <p class="status">No memory reading. One copy keystroke per press, and only while Path of Exile is focused.</p>`;
@@ -61,7 +64,7 @@ function quoteBody(quote: PriceQuote): string {
         : "";
   const mods = quote.mods.length
     ? `<ul class="mods">${quote.mods
-        .map((mod) => `<li><b>${mod.statId ? "≥ " + trim(mod.min) : "unmatched"}</b> ${esc(mod.text)}</li>`)
+        .map((mod) => `<li><b>${esc(modFloor(mod))}</b> ${esc(mod.text)}</li>`)
         .join("")}</ul>`
     : "";
   const counts =
@@ -103,6 +106,12 @@ function otherUnit(money: { exalted: number; divine: number; label: string }): s
   if (money.label.endsWith("div")) return `${trim(money.exalted)} ex`;
   if (money.divine >= 0.01) return `${trim(money.divine)} div`;
   return "";
+}
+
+function modFloor(mod: { statId?: string; min: number; kind: string; pattern: string }): string {
+  if (!mod.statId) return "unmatched";
+  if (mod.kind === "skill" || /grants skill:/i.test(mod.pattern)) return `Level ${trim(mod.min)}`;
+  return `≥ ${trim(mod.min)}`;
 }
 
 function trim(value: number): string {
