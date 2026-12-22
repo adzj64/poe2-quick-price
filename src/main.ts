@@ -137,12 +137,38 @@ async function installTauri() {
     capturing = true;
     show(shown);
   });
+  await listen("stash-scan", () => {
+    void scanStash();
+  });
   await listen<{ current: string; version: string }>("update-ready", (event) => {
     const payload = event.payload;
     if (!payload || !isNewerVersion(payload.current, payload.version)) return;
     updateReady = true;
     show(shown);
   });
+}
+
+async function scanStash() {
+  if (!inTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    const frame = await invoke<{ width: number; height: number; rgb: number[] }>("capture_game");
+    const { layoutById } = await import("./stash/layouts");
+    const { scanLayout } = await import("./stash/scan");
+    const layout = layoutById("currency")!;
+    const image = { width: frame.width, height: frame.height, data: Uint8Array.from(frame.rgb) };
+    const slots = scanLayout(image, layout);
+    const total = slots.reduce((sum, slot) => sum + slot.count, 0);
+    show({
+      kind: "error",
+      message: slots.length
+        ? `Stash scan read ${slots.length} currency slots, ${total} items. Pick the open tab if this is not the currency tab.`
+        : "Stash scan did not read a currency slot. Open the currency tab and scan again.",
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    show({ kind: "error", message });
+  }
 }
 
 async function beginCapture() {

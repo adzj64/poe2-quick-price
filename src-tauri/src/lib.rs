@@ -664,6 +664,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let custom = MenuItem::with_id(app, "bind", "Custom bind...", true, None::<&str>)?;
     hotkeys.append(&custom)?;
     let bind = MenuItem::with_id(app, "bind-menu", "Bind key...", true, None::<&str>)?;
+    let stash = MenuItem::with_id(app, "stash", "Scan stash", true, None::<&str>)?;
     let pause = MenuItem::with_id(
         app,
         "pause",
@@ -679,7 +680,7 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         *slot = Some(update.clone());
     }
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&price, &show, &bind, &hotkeys, &pause, &update, &quit])?;
+    let menu = Menu::with_items(app, &[&price, &show, &bind, &stash, &hotkeys, &pause, &update, &quit])?;
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
     TrayIconBuilder::with_id("quick-price")
         .tooltip(tray_tooltip(&settings))
@@ -694,6 +695,10 @@ fn install_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
             match id {
                 "price" => request_price(app, "tray"),
                 "bind" | "bind-menu" => begin_bind_capture(app),
+                "stash" => {
+                    append_app_log("stash scan requested");
+                    let _ = app.emit("stash-scan", ());
+                }
                 "pause" => toggle_pause(app),
                 "update" => install_pending(true),
                 "show" => {
@@ -816,6 +821,27 @@ fn start_bind(app: tauri::AppHandle) {
     begin_bind_capture(&app);
 }
 
+#[derive(Serialize)]
+struct CapturedFrame {
+    width: u32,
+    height: u32,
+    rgb: Vec<u8>,
+}
+
+#[tauri::command]
+fn capture_game() -> Result<CapturedFrame, String> {
+    #[cfg(windows)]
+    {
+        let (width, height, rgb) = windows::capture_poe_rgb()?;
+        append_app_log(&format!("stash capture {width}x{height}"));
+        return Ok(CapturedFrame { width, height, rgb });
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Stash capture is Windows-only.".into())
+    }
+}
+
 #[tauri::command]
 fn finish_bind() {
     restore_game_focus(game_window());
@@ -909,7 +935,9 @@ mod windows {
 
     use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+        GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, MONITORINFO, MONITOR_DEFAULTTONEAREST, SRCCOPY,
     };
     use windows_sys::Win32::System::Threading::{
         GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -920,7 +948,7 @@ mod windows {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, EnumWindows, GetDesktopWindow, GetForegroundWindow, GetMessageW,
-        GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PeekMessageW, PostThreadMessageW,
+        GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PeekMessageW, PostThreadMessageW,
         SetForegroundWindow, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HC_ACTION, MSG,
         MSLLHOOKSTRUCT, PM_NOREMOVE, WH_MOUSE_LL, WM_MBUTTONDOWN, WM_QUIT, WM_XBUTTONDOWN, XBUTTON1, XBUTTON2,
     };
@@ -1051,6 +1079,70 @@ mod windows {
 
     unsafe fn key_down(vk: u16) -> bool {
         GetAsyncKeyState(vk as i32) < 0
+    }
+
+    /// Read-only capture of the Path of Exile client. Returns width, height, and RGB bytes.
+    pub fn capture_poe_rgb() -> Result<(u32, u32, Vec<u8>), String> {
+        unsafe {
+            let hwnd = find_poe_window();
+            if hwnd.is_null() {
+                return Err("Path of Exile is not open.".into());
+            }
+            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return Err("Could not read the game window.".into());
+            }
+            let width = (rect.right - rect.left).max(1);
+            let height = (rect.bottom - rect.top).max(1);
+            let hdc = GetDC(hwnd);
+            if hdc.is_null() {
+                return Err("Could not read the game window pixels.".into());
+            }
+            let mem = CreateCompatibleDC(hdc);
+            let bitmap = CreateCompatibleBitmap(hdc, width, height);
+            let old = SelectObject(mem, bitmap as _);
+            let copied = BitBlt(mem, 0, 0, width, height, hdc, 0, 0, SRCCOPY);
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    biSizeImage: 0,
+                    biXPelsPerMeter: 0,
+                    biYPelsPerMeter: 0,
+                    biClrUsed: 0,
+                    biClrImportant: 0,
+                },
+                bmiColors: [std::mem::zeroed()],
+            };
+            let mut bgra = vec![0u8; (width * height * 4) as usize];
+            let lines = GetDIBits(
+                mem,
+                bitmap,
+                0,
+                height as u32,
+                bgra.as_mut_ptr() as *mut _,
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            SelectObject(mem, old);
+            DeleteObject(bitmap as _);
+            DeleteDC(mem);
+            ReleaseDC(hwnd, hdc);
+            if copied == 0 || lines == 0 {
+                return Err("Screen capture failed.".into());
+            }
+            let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+            for pixel in bgra.chunks_exact(4) {
+                rgb.push(pixel[2]);
+                rgb.push(pixel[1]);
+                rgb.push(pixel[0]);
+            }
+            Ok((width as u32, height as u32, rgb))
+        }
     }
 
     pub fn poe_focused() -> bool {
@@ -1232,6 +1324,7 @@ pub fn run() {
             set_hotkey_bind,
             start_bind,
             finish_bind,
+            capture_game,
             install_update
         ])
         .setup(|app| {
