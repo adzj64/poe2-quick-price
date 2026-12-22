@@ -8,12 +8,14 @@ export interface Rates {
 export interface Money {
   exalted: number;
   divine: number;
+  /** Chaos Orb equivalent. Absent when the chaos rate is not known yet. */
+  chaos?: number;
   /** Short label, divines once the price is at least one divine. */
   label: string;
 }
 
 export function emptyRates(): Rates {
-  return { exaltedPerDivine: 1, chaosPerDivine: 1, divinePerUnit: new Map([["divine", 1], ["exalted", 1]]) };
+  return { exaltedPerDivine: 1, chaosPerDivine: 0, divinePerUnit: new Map([["divine", 1], ["exalted", 1]]) };
 }
 
 export function toExalted(amount: number, currency: string, rates: Rates): number | null {
@@ -30,7 +32,26 @@ export function toExalted(amount: number, currency: string, rates: Rates): numbe
 
 export function moneyFromExalted(exalted: number, rates: Rates): Money {
   const divine = rates.exaltedPerDivine > 0 ? exalted / rates.exaltedPerDivine : 0;
-  return { exalted, divine, label: formatPrice(exalted, divine) };
+  const chaos = rates.chaosPerDivine > 0 ? divine * rates.chaosPerDivine : undefined;
+  return { exalted, divine, chaos, label: formatPrice(exalted, divine) };
+}
+
+/**
+ * Line under LIST AT. Divines show the exalted price, exalt prices show divines,
+ * and either one adds the chaos equivalent when that rate is known.
+ * Chaos is omitted below half an orb.
+ */
+export function formatSecondary(money: Money): string {
+  const parts: string[] = [];
+  if (money.label.endsWith("div")) parts.push(`${trimNumber(money.exalted)} ex`);
+  else if (money.divine >= 0.01) parts.push(`${trimNumber(money.divine)} div`);
+  if (money.chaos !== undefined && money.chaos >= 0.5) parts.push(`${formatChaos(money.chaos)} chaos`);
+  return parts.join(" · ");
+}
+
+function formatChaos(value: number): string {
+  if (value >= 10) return String(Math.round(value));
+  return String(Math.round(value * 10) / 10);
 }
 
 export function formatPrice(exalted: number, divine: number): string {

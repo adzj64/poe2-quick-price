@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { undercutExalted, median } from "../src/money";
+import { formatSecondary, moneyFromExalted, undercutExalted, median } from "../src/money";
 import { pickSoftcoreLeague } from "../src/leagues";
 import { buildRelaxPlans, firstSufficient, scaledMin } from "../src/relax";
 import type { ParsedMod } from "../src/types";
@@ -46,6 +46,25 @@ describe("relaxation", () => {
     expect(scaledMin(193, 0.87)).toBe(168);
     expect(scaledMin(40, 0.87)).toBe(35);
     expect(scaledMin(7.5, 0.87)).toBe(6.53);
+  });
+
+  it("shows the chaos equivalent beside the other currency", () => {
+    const rates = { exaltedPerDivine: 575 / 1.9, chaosPerDivine: 52.46 / 1.9, divinePerUnit: new Map<string, number>() };
+    const divinePrice = moneyFromExalted(575, rates);
+    expect(divinePrice.label).toBe("1.9 div");
+    expect(formatSecondary(divinePrice)).toBe("575 ex · 52 chaos");
+    const exaltPrice = moneyFromExalted(41.6, { exaltedPerDivine: 41.6 / 0.137, chaosPerDivine: 3.79 / 0.137, divinePerUnit: new Map() });
+    expect(exaltPrice.label).toBe("41.6 ex");
+    expect(formatSecondary(exaltPrice)).toBe("0.14 div · 3.8 chaos");
+    expect(formatSecondary({ exalted: 2, divine: 0.006, chaos: 0.2, label: "2 ex" })).toBe("");
+  });
+
+  it("leaves the secondary line unchanged when the chaos rate is missing", () => {
+    const rates = { exaltedPerDivine: 575 / 1.9, chaosPerDivine: 0, divinePerUnit: new Map<string, number>() };
+    const price = moneyFromExalted(575, rates);
+    expect(price.chaos).toBeUndefined();
+    expect(formatSecondary(price)).toBe("575 ex");
+    expect(formatSecondary({ exalted: 41.6, divine: 0.137, label: "41.6 ex" })).toBe("0.14 div");
   });
 
   it("lists a little under the cheapest price", () => {

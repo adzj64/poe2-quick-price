@@ -123,7 +123,7 @@ async function loadOverview(league: string, type: string, http: HttpClient): Pro
   const response = await http.request(url, { headers: tradeHeaders() });
   if (response.status >= 400) {
     if (type !== "Currency" && response.status < 500) {
-      return { at: 0, lines: [], rates: { exaltedPerDivine: 1, chaosPerDivine: 1, divinePerUnit: new Map() } };
+      return { at: 0, lines: [], rates: { exaltedPerDivine: 1, chaosPerDivine: 0, divinePerUnit: new Map() } };
     }
     throw new Error(`poe.ninja ${type} returned ${response.status}`);
   }
@@ -147,12 +147,15 @@ async function loadOverview(league: string, type: string, http: HttpClient): Pro
   }
   const divinePerUnit = new Map<string, number>([["divine", 1]]);
   for (const line of lines) divinePerUnit.set(line.id.toLowerCase(), line.primaryValue);
+  const chaosPrimary = divinePerUnit.get("chaos");
+  const chaosRate = payload.core?.rates?.chaos;
   const entry: CacheEntry = {
     at: Date.now(),
     lines,
     rates: {
       exaltedPerDivine: payload.core?.rates?.exalted || 1,
-      chaosPerDivine: payload.core?.rates?.chaos || 1,
+      // core.rates.chaos is chaos per divine. The Chaos Orb line is the same rate as divines per orb.
+      chaosPerDivine: chaosRate && chaosRate > 0 ? chaosRate : chaosPrimary && chaosPrimary > 0 ? 1 / chaosPrimary : 0,
       divinePerUnit,
     },
   };

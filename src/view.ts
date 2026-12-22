@@ -1,3 +1,4 @@
+import { formatSecondary } from "./money";
 import type { PriceQuote } from "./price";
 import type { ParsedItem } from "./types";
 
@@ -88,7 +89,7 @@ function quoteBody(quote: PriceQuote): string {
     <div class="price">
       <div class="kicker">LIST AT</div>
       <div class="big">${esc(quote.listAt.label)}</div>
-      <div class="sub">${esc(otherUnit(quote.listAt))}</div>
+      <div class="sub">${esc(formatSecondary(quote.listAt))}</div>
     </div>
     ${spread}
     ${mods}
@@ -108,12 +109,6 @@ function metaLine(item: ParsedItem): string {
   if (item.quality) bits.push(`${item.quality}% quality`);
   if (item.sockets) bits.push(`${item.sockets} sockets`);
   return bits.filter(Boolean).join(" · ");
-}
-
-function otherUnit(money: { exalted: number; divine: number; label: string }): string {
-  if (money.label.endsWith("div")) return `${trim(money.exalted)} ex`;
-  if (money.divine >= 0.01) return `${trim(money.divine)} div`;
-  return "";
 }
 
 function modFloor(mod: { statId?: string; min: number; kind: string; pattern: string }): string {
